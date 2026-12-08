@@ -30,7 +30,8 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--approve", choices=["auto", "terminal"], default="auto",
                    help="auto = evaluation stand-in for a perfect human; terminal = ask you y/n")
     p.add_argument("--mode", choices=["onboard", "stream"], default="onboard")
-    p.add_argument("--detector", choices=["simulated", "yolo"], default="simulated")
+    p.add_argument("--detector", choices=["simulated", "onnx", "yolo"], default="simulated",
+                   help="onnx/yolo run a real model; on the synthetic placeholder images it will find little")
     p.add_argument("--run-dir", type=Path, default=None, help="where to save the log, map and results")
     p.add_argument("--quiet", action="store_true")
     return p.parse_args()

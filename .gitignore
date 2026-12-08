@@ -16,4 +16,6 @@ outputs/
 data/heridal/
 data/cache/
 *.pt
-!models/README.md
+*.onnx
+data/*/
+!data/sample_images/

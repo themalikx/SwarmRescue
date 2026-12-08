@@ -11,6 +11,7 @@ shapely>=2.0
 
 # Vision
 pillow>=10.0
+onnxruntime>=1.17      # runs the exported onboard YOLO model without PyTorch
 scikit-learn>=1.4
 
 # Live map, results and tests

@@ -39,6 +39,20 @@ Commander transcript.
 3. Check everything works: `python scripts/smoke_test_lehmus.py`
 4. Run `python main.py` or the dashboard as above.
 
+## Real detector (YOLO) and the dataset
+
+The default detector is a simulated sensor model, so everything runs without images. A real
+detector is included: stock YOLO11 nano exported to ONNX and run with `onnxruntime` (no PyTorch),
+with tiled inference.
+
+* Model: see `models/README.md` (`models/yolo11n.onnx`, not in git).
+* Dataset: see `data/README.md` (HERIDAL goes in `data/heridal/`, not in git).
+* Untrained baseline: `python scripts/yolo_baseline.py --images data/heridal/testImages --limit 20`
+
+On a stand-in test set (real people shrunk to about 22 px on a 4000 x 3000 background), stock
+YOLO found **0%** of people when the frame was shrunk to 640 px and **82%** with tiling
+(about 4 s per image on a laptop CPU).
+
 ## Experiments
 
 ```bash

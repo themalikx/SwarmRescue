@@ -103,6 +103,11 @@ class YoloDetector:
 
 
 def make_detector(kind: str = "simulated", **kw) -> Detector:
+    """kind: "simulated" (sensor model), "onnx" (exported YOLO via onnxruntime, no PyTorch),
+    or "yolo" (ultralytics + PyTorch)."""
+    if kind == "onnx":
+        from .onnx_detector import OnnxYoloDetector
+        return OnnxYoloDetector(**kw)
     if kind == "yolo":
         return YoloDetector(**kw)
     return SimulatedDetector(**kw)
