@@ -77,3 +77,22 @@ def test_second_pass_targets_likely_dense_cells():
     assert 0.25 < reopened.mean() < 0.35 and m.sim.pass_no == 2
     assert m.sim.world.canopy[reopened].mean() > m.sim.world.canopy.mean()
     assert len(m.state.sectors) == len(m.sim.drones)
+
+
+def test_approval_while_paused_still_sends_messages():
+    """Regression: approving while the mission was paused ended it before Comms ran."""
+    from swarm_rescue.mission.approval import DashboardApprover
+    s = Settings(mission=MissionSettings(seed=2, max_steps=1440))
+    m = Mission(s, approver=DashboardApprover())
+
+    async def go():
+        await m.start()
+        while not m.state.pending_approvals():
+            await m.tick()
+        sid = m.state.pending_approvals()[0]
+        m.state.decide(sid, True)          # human approves between ticks
+        while not m.done:
+            await m.tick()
+
+    asyncio.run(go())
+    assert any(msg['to'] == 'ground team' for msg in m.state.messages)

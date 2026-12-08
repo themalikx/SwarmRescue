@@ -126,6 +126,11 @@ class Mission:
 
     @property
     def done(self) -> bool:
+        # not finished while a human decision has not reached the Commander yet
+        # (otherwise an approval would never be passed on to the Comms agent)
+        if any(a.get("decision") is not None and sid not in self._announced
+               for sid, a in self.state.approvals.items()):
+            return False
         w = self.sim.world
         if all(v.found for v in w.victims):
             return True
