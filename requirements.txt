@@ -1,6 +1,6 @@
 # Agents (Microsoft Agent Framework) and model access
 agent-framework-core>=1.27
-agent-framework-openai>=1.27
+agent-framework-openai>=1.18   # versioned separately from core
 openai>=1.50
 pydantic>=2.6
 python-dotenv>=1.0
