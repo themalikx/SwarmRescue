@@ -39,6 +39,23 @@ Commander transcript.
 3. Check everything works: `python scripts/smoke_test_lehmus.py`
 4. Run `python main.py` or the dashboard as above.
 
+## Experiments
+
+```bash
+python eval/run_eval.py                # experiment A + experiment B with 30 scenarios
+python eval/run_eval.py --only a       # edge vs stream only (fast, no models)
+python eval/run_eval.py --only b --seeds 10
+```
+
+Results (tables, charts and `summary.md`) are written to `eval/results/`.
+
+* **A. Edge vs stream:** a small tiled detector on full-quality frames versus a larger
+  detector on compressed video at three quality levels. Bandwidth is measured by really
+  compressing frames. Recall comes from the simulated detector's assumed sensor curve until
+  real images are added (then use `--detector yolo`).
+* **B. Agents vs fixed plan:** the same scenarios (same seeds) flown with agent re-planning
+  and with a fixed grid plan that uses the same vision check and approval rule.
+
 ## Project layout
 
 ```

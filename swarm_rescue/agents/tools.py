@@ -124,12 +124,15 @@ def dispatcher_tools(state: MissionState) -> list:
             return _assign(int(drone_id), best["sector"])
         busy = max(summary, key=lambda s: s["probability_left"])
         if not busy["cells_left"]:
-            # whole planned area done: widen the search to any unsearched cell, most probable first
-            left = np.argwhere(~sim.searched)
-            if not len(left):
+            # Planned area done: widen the search with a compact block around the most probable
+            # unsearched cell that no other drone is already heading to.
+            taken = {c for o in sim.drones if o != drone_id for c in sim.remaining_cells(o)}
+            left = [tuple(map(int, c)) for c in np.argwhere(~sim.searched) if tuple(map(int, c)) not in taken]
+            if not left:
                 return _j({"approved": False, "reason": "whole area searched"})
-            order = sorted(map(tuple, left), key=lambda c: -state.prob[c])[:60]
-            return _fly(drone_id, [tuple(map(int, c)) for c in order], None)
+            anchor = max(left, key=lambda c: state.prob[c])
+            block = sorted(left, key=lambda c: (c[0] - anchor[0]) ** 2 + (c[1] - anchor[1]) ** 2)[:80]
+            return _fly(drone_id, block, None)
         cells = [c for c in state.sectors[busy["sector"]] if not sim.searched[c]]
         return _fly(drone_id, cells[len(cells) // 2:], busy["sector"])
 
@@ -140,6 +143,26 @@ def dispatcher_tools(state: MissionState) -> list:
         return _j({"drones": state.drone_status(), "sectors": state.sector_summary()})
 
     return [plan_search, assign_sector, reassign_drone, get_drone_status]
+
+
+def rank_all(state: MissionState) -> list:
+    """Score every checked sighting (onboard score + vision verdict + repeat sightings of the same
+    spot, merged with DBSCAN at 40 m). Returns them best first. Nothing is removed."""
+    recs = [r for r in state.sightings.values() if r.vlm is not None]
+    if not recs:
+        return []
+    xy = np.array([[r.s.x, r.s.y] for r in recs])
+    labels = DBSCAN(eps=40, min_samples=1).fit(xy).labels_
+    counts = {lab: int((labels == lab).sum()) for lab in set(labels)}
+    for r, lab in zip(recs, labels):
+        v = r.vlm
+        p_person = v.confidence if v.person else 1 - v.confidence
+        r.cluster = int(lab)
+        r.rank_score = min(1.0, 0.35 * r.s.score + 0.65 * p_person + 0.05 * (counts[lab] - 1))
+    return sorted(recs, key=lambda r: -r.rank_score)
+
+
+APPROVAL_THRESHOLD = 0.6
 
 
 def vision_tools(state: MissionState, vlm: VLMChecker) -> list:
@@ -168,19 +191,7 @@ def vision_tools(state: MissionState, vlm: VLMChecker) -> list:
     def rank_sightings() -> str:
         """Merge sightings of the same spot (DBSCAN, 40 m) and rank all checked sightings, most
         convincing first. Nothing is deleted; low-ranked sightings stay visible to the human."""
-        recs = [r for r in state.sightings.values() if r.vlm is not None]
-        if not recs:
-            return _j({"ranked": []})
-        xy = np.array([[r.s.x, r.s.y] for r in recs])
-        labels = DBSCAN(eps=40, min_samples=1).fit(xy).labels_
-        counts = {lab: int((labels == lab).sum()) for lab in set(labels)}
-        for r, lab in zip(recs, labels):
-            v = r.vlm
-            p_person = v.confidence if v.person else 1 - v.confidence
-            r.cluster = int(lab)
-            r.rank_score = min(1.0, 0.35 * r.s.score + 0.65 * p_person + 0.05 * (counts[lab] - 1))
-        ranked = sorted(recs, key=lambda r: -r.rank_score)
-        return _j({"ranked": [r.public() for r in ranked if r.status in ("checked", "awaiting_human")][:10]})
+        return _j({"ranked": [r.public() for r in rank_all(state) if r.status in ("checked", "awaiting_human")][:10]})
 
     return [list_new_sightings, verify_with_vlm, rank_sightings]
 

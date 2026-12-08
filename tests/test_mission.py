@@ -58,3 +58,9 @@ def test_runs_are_reproducible():
     _, a = run(6)
     _, b = run(6)
     assert (a.t_end_min, a.sightings, a.llm_calls) == (b.t_end_min, b.sightings, b.llm_calls)
+
+
+def test_drones_do_not_stay_idle_forever():
+    """Regression: a drone whose re-plan was rejected used to stay idle for the rest of the mission."""
+    _, r = run(10)
+    assert r.found_all or r.coverage > 0.9

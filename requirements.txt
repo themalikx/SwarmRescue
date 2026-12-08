@@ -18,6 +18,7 @@ matplotlib>=3.8
 pandas>=2.1
 pytest>=8.0
 streamlit>=1.37
+tabulate>=0.9
 
 # Optional: real YOLO detection (large download). Install with:
 #   pip install -r requirements-yolo.txt

@@ -62,7 +62,9 @@ class Mission:
         self.started = False
         self.transcript: list[dict] = []
         self._announced: set[int] = set()
-        self._idle_reported: set[int] = set()
+        self._idle_reported: dict[int, int] = {}     # drone -> tick when last reported idle
+        self._tick = 0
+        self.idle_retry_ticks = 4                     # remind the Commander every 2 min while idle
 
     async def _ask_commander(self, event: dict) -> None:
         text = "EVENT UPDATE " + json.dumps(event) + "\nDecide what to do next."
@@ -94,10 +96,14 @@ class Mission:
         self._announced.update(decided)
         approved = [sid for sid in decided if self.state.approvals[sid]["decision"]]
 
-        # report each idle drone once per idle period (not on every tick)
+        # Report a drone when it becomes idle, and again every few ticks if it stays idle
+        # (e.g. its re-plan was rejected by the safety gate), never on every tick.
+        self._tick += 1
         idle_now = {d.did for d in self.sim.drones.values() if d.status.value == "idle"}
-        idle = sorted(idle_now - self._idle_reported)
-        self._idle_reported = (self._idle_reported & idle_now) | set(idle)
+        self._idle_reported = {d: t for d, t in self._idle_reported.items() if d in idle_now}
+        idle = sorted(d for d in idle_now
+                      if d not in self._idle_reported or self._tick - self._idle_reported[d] >= self.idle_retry_ticks)
+        self._idle_reported.update({d: self._tick for d in idle})
         event: dict = {"t_minutes": round(self.sim.t / 60, 1)}
         if new:
             event["new_sightings"] = new
