@@ -1,0 +1,9 @@
+[project]
+name = "swarm-rescue"
+version = "0.1.0"
+description = "Multi-agent drone swarm that searches for people lost in forests (AI Engineering final project)"
+requires-python = ">=3.10"
+readme = "README.md"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

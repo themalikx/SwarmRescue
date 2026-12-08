@@ -1,0 +1,59 @@
+"""Settings loaded from environment variables and the optional .env file."""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+
+@dataclass
+class LLMSettings:
+    backend: str = "mock"          # "mock" or "openai"
+    base_url: str | None = None
+    api_key: str | None = None
+    api_style: str = "responses"   # "responses" or "chat"
+    model: str = "mock-model"
+    vlm_model: str = "mock-vlm"
+    timeout: float = 60.0
+
+
+@dataclass
+class MissionSettings:
+    grid_size: int = 30            # cells per side
+    cell_size_m: float = 50.0      # metres per cell
+    n_drones: int = 4
+    n_victims: int = 1
+    altitude_m: float = 60.0
+    speed_mps: float = 8.0
+    battery_minutes: float = 20.0
+    battery_reserve: float = 0.2   # return home below this fraction
+    min_separation_m: float = 30.0
+    max_altitude_m: float = 120.0
+    max_steps: int = 400
+    seed: int = 7
+
+
+@dataclass
+class Settings:
+    llm: LLMSettings = field(default_factory=LLMSettings)
+    mission: MissionSettings = field(default_factory=MissionSettings)
+
+
+def load_settings(env_file: str | Path | None = None) -> Settings:
+    """Read settings from .env (if present) and the environment."""
+    load_dotenv(env_file or PROJECT_ROOT / ".env", override=False)
+    llm = LLMSettings(
+        backend=os.getenv("LLM_BACKEND", "mock").strip().lower(),
+        base_url=os.getenv("LLM_BASE_URL") or None,
+        api_key=os.getenv("LLM_API_KEY") or None,
+        api_style=os.getenv("LLM_API_STYLE", "responses").strip().lower(),
+        model=os.getenv("LLM_MODEL", "mock-model"),
+        vlm_model=os.getenv("VLM_MODEL", os.getenv("LLM_MODEL", "mock-vlm")),
+        timeout=float(os.getenv("LLM_TIMEOUT", "60")),
+    )
+    return Settings(llm=llm)

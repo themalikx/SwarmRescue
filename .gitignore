@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+*.egg-info/
+
+# Secrets: never commit the real .env
+.env
+
+# Generated outputs
+runs/
+outputs/
+*.log
+data/heridal/
+data/cache/
+*.pt
+!models/README.md

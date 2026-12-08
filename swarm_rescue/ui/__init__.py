@@ -1,0 +1,1 @@
+"""SwarmRescue ui package."""
