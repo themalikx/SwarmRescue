@@ -50,8 +50,9 @@ class SimDroneAPI:
     def goto(self, drone_id: int, x: float, y: float) -> Verdict:
         return self._execute(FlightCommand(action="goto", drone_id=drone_id, waypoints=[(x, y)]))
 
-    def scan_cells(self, drone_id: int, cells: list[Cell]) -> Verdict:
-        path = lawnmower(cells)
+    def scan_cells(self, drone_id: int, cells: list[Cell], ordered: bool = False) -> Verdict:
+        """Search cells in a lawnmower pattern (or in the given order if ordered=True)."""
+        path = list(cells) if ordered else lawnmower(cells)
         cmd = FlightCommand(action="scan_cells", drone_id=drone_id,
                             waypoints=[self.world.cell_center(c) for c in path])
         v = self._execute(cmd)

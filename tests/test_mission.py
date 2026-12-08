@@ -1,0 +1,51 @@
+import asyncio
+
+from swarm_rescue.config import MissionSettings, Settings
+from swarm_rescue.mission.orchestrator import Mission
+
+
+def run(seed):
+    s = Settings(mission=MissionSettings(seed=seed, n_drones=4, max_steps=1440))
+    m = Mission(s)
+    return m, asyncio.run(m.run())
+
+
+def test_full_mission_offline_finds_the_person():
+    found = 0
+    for seed in (1, 2, 3):
+        m, r = run(seed)
+        assert r.llm_calls > 5 and r.vlm_calls >= 1
+        assert r.false_approvals == 0
+        found += r.found_all
+        if r.found_all:
+            kinds = [row["kind"] for row in m.state.log.rows]
+            assert "approval_requested" in kinds and "human_decision" in kinds
+            assert "broadcast" in kinds and "notify_team" in kinds
+    assert found >= 2
+
+
+def test_comms_refuses_unapproved_sightings():
+    m, _ = run(4)
+    from swarm_rescue.agents.tools import comms_tools
+    broadcast = comms_tools(m.state)[0]
+    unapproved = [sid for sid, r in m.state.sightings.items() if r.status != "approved"]
+    if unapproved:
+        out = asyncio.run(broadcast.invoke(arguments={"sighting_id": unapproved[0], "text": "hi"}))
+        assert "refused" in " ".join(c.text or "" for c in out)
+
+
+def test_no_rejected_command_storms_and_few_model_calls():
+    _, r = run(2)
+    assert r.unsafe_blocked <= 5
+    assert r.llm_calls < 400
+
+
+def test_route_fits_battery():
+    from swarm_rescue.agents.tools import fit_route_to_battery
+    m, _ = run(5)
+    d = m.sim.drones[0]
+    d.x, d.y, d.battery = d.home[0], d.home[1], 0.3
+    cells = [(r, c) for r in range(30) for c in range(30)]
+    route = fit_route_to_battery(m.sim, d, cells)
+    assert 0 < len(route) < 100
+    assert m.sim.api.scan_cells(0, route, ordered=True).approved

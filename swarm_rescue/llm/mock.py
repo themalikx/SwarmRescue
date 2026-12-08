@@ -15,7 +15,8 @@ import json
 import uuid
 from typing import Any, Callable, Union
 
-from agent_framework import BaseChatClient, ChatResponse, Content, FunctionInvocationLayer, Message
+from agent_framework import (BaseChatClient, ChatMiddlewareLayer, ChatResponse, ChatResponseUpdate, Content,
+                             FunctionInvocationLayer, Message)
 
 ToolCall = tuple[str, dict]
 PolicyResult = Union[str, list[ToolCall]]
@@ -76,7 +77,7 @@ class Turn:
         return [r for n, r in self.results() if n == name]
 
 
-class MockChatClient(FunctionInvocationLayer, BaseChatClient):
+class MockChatClient(FunctionInvocationLayer, ChatMiddlewareLayer, BaseChatClient):
     OTEL_PROVIDER_NAME = "mock"
 
     def __init__(self, policy: Policy, **kwargs):
@@ -84,13 +85,19 @@ class MockChatClient(FunctionInvocationLayer, BaseChatClient):
         self.policy = policy
         self.calls = 0
 
+    def _contents(self, messages, options) -> list:
+        self.calls += 1
+        out = self.policy(Turn(list(messages), options))
+        if isinstance(out, str):
+            return [Content.from_text(out)]
+        return [Content.from_function_call(call_id=uuid.uuid4().hex[:12], name=n, arguments=a) for n, a in out]
+
     def _inner_get_response(self, *, messages, stream, options, **kwargs):
+        if stream:   # used e.g. when an agent runs as another agent's tool
+            async def updates():
+                yield ChatResponseUpdate(role="assistant", contents=self._contents(messages, options), model="mock")
+            return self._build_response_stream(updates())
+
         async def respond() -> ChatResponse:
-            self.calls += 1
-            out = self.policy(Turn(list(messages), options))
-            if isinstance(out, str):
-                return ChatResponse(messages=[Message("assistant", [out])], model="mock")
-            contents = [Content.from_function_call(call_id=uuid.uuid4().hex[:12], name=n, arguments=a)
-                        for n, a in out]
-            return ChatResponse(messages=[Message("assistant", contents)], model="mock")
+            return ChatResponse(messages=[Message("assistant", self._contents(messages, options))], model="mock")
         return respond()

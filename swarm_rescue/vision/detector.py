@@ -47,7 +47,7 @@ class SimulatedDetector:
     input_width_px: int | None = None     # None = full resolution (tiled)
     compression_penalty: float = 0.0      # 0 for raw frames; >0 for streamed video
     model_strength: float = 0.0           # bigger model: shifts the curve (e.g. +0.8)
-    false_alarm_rate: float = 0.25        # expected false detections per frame
+    false_alarm_rate: float = 0.12        # expected false detections per frame
     threshold: float = 0.25
     seed: int = 0
 
