@@ -42,7 +42,9 @@ class Simulator:
     radio: RadioLink = field(default_factory=RadioLink)
     link_drop_prob: float = 0.0          # per step, per drone
     t: float = 0.0
-    searched: np.ndarray = field(init=False)
+    searched: np.ndarray = field(init=False)       # searched in the current pass
+    visits: np.ndarray = field(init=False)         # how many times each cell has been imaged
+    pass_no: int = 1
     drones: dict[int, Drone] = field(init=False)
     gate: SafetyGate = field(init=False)
     api: SimDroneAPI = field(init=False)
@@ -53,6 +55,7 @@ class Simulator:
         s, w = self.settings, self.world
         self._rng = np.random.default_rng(s.seed + 1)
         self.searched = np.zeros((w.size, w.size), bool)
+        self.visits = np.zeros((w.size, w.size), int)
         hx, hy = w.home
         self.drones = {
             i: Drone(i, hx, hy, home=(hx, hy), altitude=s.altitude_m, speed=s.speed_mps,
@@ -82,6 +85,7 @@ class Simulator:
                 cell = self.world.cell_of(wx, wy)
                 if d.status in (Status.FLYING, Status.IDLE, Status.HOVERING) and not self.searched[cell]:
                     self.searched[cell] = True
+                    self.visits[cell] += 1
                     for pkt in self.sensor(d, cell, self.world):
                         self.radio.send(pkt, d.link_ok)
 
@@ -112,6 +116,17 @@ class Simulator:
         self.events.clear()
         return out
 
+    def reopen(self, cells) -> None:
+        """Start another pass over these cells: they count as unsearched again."""
+        self.pass_no += 1
+        for c in cells:
+            self.searched[c] = False
+
+    @property
+    def pass_complete(self) -> bool:
+        return bool(self.searched.all())
+
     @property
     def coverage(self) -> float:
-        return float(self.searched.mean())
+        """Share of the area imaged at least once."""
+        return float((self.visits > 0).mean())

@@ -2,7 +2,8 @@
 
 The area is split into equal vertical strips, one per drone, flown in a
 lawnmower pattern. When a drone comes back from a battery swap it simply
-continues its own strip. Sightings go through the same vision check, ranking
+continues its own strip. If nobody is confirmed after the whole area is
+searched, the whole grid is flown again (up to max_passes). Sightings go through the same vision check, ranking
 and approval rule as the agent system, so only the planning differs.
 """
 
@@ -49,11 +50,14 @@ class FixedPlanMission:
     @property
     def done(self) -> bool:
         w = self.sim.world
-        return (all(v.found for v in w.victims) or bool(self.sim.searched.all())
-                or self.sim.t >= self.settings.mission.max_steps * self.step_s)
+        if all(v.found for v in w.victims) or self.sim.t >= self.settings.mission.max_steps * self.step_s:
+            return True
+        return self.sim.pass_complete and self.sim.pass_no >= self.settings.mission.max_passes
 
     async def run(self) -> MissionResult:
         while not self.done:
+            if self.sim.pass_complete:          # fixed rule: fly the whole grid again
+                self.sim.reopen([(r, c) for r in range(self.sim.world.size) for c in range(self.sim.world.size)])
             self._dispatch_idle()
             for _ in range(self.steps_per_tick):
                 self.sim.step(self.step_s)

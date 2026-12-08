@@ -30,9 +30,12 @@ def commander(turn: Turn):
         n = ev.get("n_drones", 4)
         return [("dispatcher", {"task": f'Plan the search and assign every drone. {{"plan": true, "n_drones": {n}}}'})]
     if not turn.results():
+        if ev.get("area_searched"):
+            n = ev.get("n_drones", 4)
+            calls.append(("dispatcher", {"task": json.dumps({"second_pass": True, "n_drones": n})}))
         if ev.get("new_sightings"):
             calls.append(("vision_analyst", {"task": json.dumps({"check": ev["new_sightings"]})}))
-        replan = sorted(set(ev.get("idle_drones", [])))
+        replan = [] if ev.get("area_searched") else sorted(set(ev.get("idle_drones", [])))
         if replan:
             calls.append(("dispatcher", {"task": json.dumps({"replan": replan})}))
         if ev.get("approved"):
@@ -62,6 +65,12 @@ def dispatcher(turn: Turn):
             return [("plan_search", {"n_sectors": task.get("n_drones", 4)})]
         if not turn.called("assign_sector"):
             n = len(_obj(turn.called("plan_search")[0])["sectors"])
+            return [("assign_sector", {"drone_id": i, "sector": i}) for i in range(n)]
+    if task.get("second_pass"):
+        if not turn.called("plan_second_pass"):
+            return [("plan_second_pass", {"fraction": 0.35})]
+        if not turn.called("assign_sector"):
+            n = len(_obj(turn.called("plan_second_pass")[0])["sectors"])
             return [("assign_sector", {"drone_id": i, "sector": i}) for i in range(n)]
     if task.get("replan") and not turn.called("reassign_drone"):
         return [("reassign_drone", {"drone_id": d}) for d in task["replan"]]

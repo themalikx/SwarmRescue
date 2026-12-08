@@ -33,14 +33,15 @@ class Sighting:
     truth_victim: int | None = None   # ground truth for evaluation and the mock VLM only
 
 
-def capture(world: World, drone: Drone, cell: Cell, camera: Camera) -> tuple[Frame, list]:
-    """Render what the camera sees over `cell`, with people placed where victims are."""
+def capture(world: World, drone: Drone, cell: Cell, camera: Camera, visit: int = 1) -> tuple[Frame, list]:
+    """Render what the camera sees over `cell`, with people placed where victims are.
+    Each visit gives a new frame (other angle, light and moment), so a second look is a new chance."""
     cx, cy = world.cell_center(cell)
     swath = camera.swath_m(drone.altitude)
     victims = world.victims_in_cell(cell)
     xy = [(0.5 + (v.x - cx) / swath, 0.5 + (v.y - cy) / (swath * 0.75)) for v in victims]
     r, c = cell
-    frame = render_cell(seed=world.seed * 100003 + r * 1000 + c, canopy=float(world.canopy[cell]),
+    frame = render_cell(seed=world.seed * 100003 + r * 1000 + c + 7919 * (visit - 1), canopy=float(world.canopy[cell]),
                         people_xy=xy, person_px=6 + 4 * (60 / drone.altitude),
                         trail=bool(world.trails[cell]), stream=bool(world.streams[cell]))
     return frame, victims
@@ -50,9 +51,11 @@ def make_onboard_sensor(detector: Detector, mode: str = "onboard", camera: Camer
                         clock=lambda: 0.0):
     camera = camera or Camera()
     counter = {"n": 0}
+    visits: dict[Cell, int] = {}
 
     def sensor(drone: Drone, cell: Cell, world: World) -> list[Packet]:
-        frame, victims = capture(world, drone, cell, camera)
+        visits[cell] = visit = visits.get(cell, 0) + 1
+        frame, victims = capture(world, drone, cell, camera, visit)
         packets: list[Packet] = []
         if mode == "stream":
             degraded, nbytes = compress_like_stream(frame.image)

@@ -64,3 +64,16 @@ def test_drones_do_not_stay_idle_forever():
     """Regression: a drone whose re-plan was rejected used to stay idle for the rest of the mission."""
     _, r = run(10)
     assert r.found_all or r.coverage > 0.9
+
+
+def test_second_pass_targets_likely_dense_cells():
+    import numpy as np
+    m, _ = run(1)
+    from swarm_rescue.agents.tools import dispatcher_tools
+    m.sim.searched[:] = True
+    second = [t for t in dispatcher_tools(m.state) if t.name == "plan_second_pass"][0]
+    asyncio.run(second.invoke(arguments={"fraction": 0.3}))
+    reopened = ~m.sim.searched
+    assert 0.25 < reopened.mean() < 0.35 and m.sim.pass_no == 2
+    assert m.sim.world.canopy[reopened].mean() > m.sim.world.canopy.mean()
+    assert len(m.state.sectors) == len(m.sim.drones)

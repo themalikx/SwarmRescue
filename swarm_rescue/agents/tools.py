@@ -138,11 +138,34 @@ def dispatcher_tools(state: MissionState) -> list:
 
     @tool
     @_locked(state)
+    def plan_second_pass(fraction: float = 0.35) -> str:
+        """After the whole area has been searched once without a confirmed find: choose the cells
+        most worth a second look (likely AND densely forested, where people are easily missed),
+        open them for searching again and split them into one sector per drone."""
+        if state.prob is None:
+            state.prob = probability_map(sim.world)
+        fraction = float(min(max(fraction, 0.1), 0.6))
+        score = state.prob * (0.3 + sim.world.canopy)
+        n_cells = int(score.size * fraction)
+        flat = np.argsort(score, axis=None)[::-1][:n_cells]
+        cells = [tuple(int(v) for v in np.unravel_index(i, score.shape)) for i in flat]
+        sim.reopen(cells)
+        mask = np.zeros_like(score)
+        for c in cells:
+            mask[c] = score[c]
+        state.sectors = partition_area(sim.world, mask / mask.sum(), len(sim.drones), coverage=0.9999,
+                                       seed=sim.settings.seed + sim.pass_no)
+        state.drone_sector.clear()
+        state.record("plan_second_pass", cells=len(cells), pass_no=sim.pass_no)
+        return _j({"pass": sim.pass_no, "cells_to_search_again": len(cells), "sectors": state.sector_summary()})
+
+    @tool
+    @_locked(state)
     def get_drone_status() -> str:
         """Position, battery, status and remaining cells for every drone, plus sector progress."""
         return _j({"drones": state.drone_status(), "sectors": state.sector_summary()})
 
-    return [plan_search, assign_sector, reassign_drone, get_drone_status]
+    return [plan_search, assign_sector, reassign_drone, plan_second_pass, get_drone_status]
 
 
 def rank_all(state: MissionState) -> list:

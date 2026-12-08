@@ -35,6 +35,7 @@ class MissionSettings:
     min_separation_m: float = 30.0
     max_altitude_m: float = 120.0
     max_steps: int = 400
+    max_passes: int = 2            # a second, targeted pass if the first finds nobody
     seed: int = 7
 
 

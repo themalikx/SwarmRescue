@@ -64,6 +64,7 @@ class Mission:
         self._announced: set[int] = set()
         self._idle_reported: dict[int, int] = {}     # drone -> tick when last reported idle
         self._tick = 0
+        self._pass_announced = 0
         self.idle_retry_ticks = 4                     # remind the Commander every 2 min while idle
 
     async def _ask_commander(self, event: dict) -> None:
@@ -111,9 +112,16 @@ class Mission:
             event["idle_drones"] = idle
         if approved:
             event["approved"] = approved
+        # second pass if nobody has been confirmed by the human (no ground truth used here)
+        if (self.sim.pass_complete and not self.state.by_status("approved")
+                and self.sim.pass_no < self.settings.mission.max_passes and self._pass_announced < self.sim.pass_no):
+            self._pass_announced = self.sim.pass_no
+            event["area_searched"] = {"pass": self.sim.pass_no}
+            event["n_drones"] = len(self.sim.drones)
+            self.state.record("area_searched", pass_no=self.sim.pass_no)
         if any(e.kind == "low_battery" for e in events):
             event["low_battery"] = sorted({e.drone_id for e in events if e.kind == "low_battery"})
-        if len(event) > 1:
+        if len(event) > 1 and set(event) != {"t_minutes", "n_drones"}:
             await self._ask_commander(event)
 
     @property
@@ -123,7 +131,7 @@ class Mission:
             return True
         if self.sim.t >= self.settings.mission.max_steps * self.step_s:
             return True
-        return bool(self.sim.searched.all())
+        return self.sim.pass_complete and self.sim.pass_no >= self.settings.mission.max_passes
 
     async def run(self, on_tick=None) -> MissionResult:
         await self.start()

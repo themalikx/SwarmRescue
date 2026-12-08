@@ -54,9 +54,11 @@ class SimulatedDetector:
 
     def p_detect(self, canopy: float) -> float:
         px = self.camera.person_px(self.altitude_m, self.input_width_px)
-        # Assumed curve (replace with measured recall once real images exist): about 95% for a
-        # 24 px person in the open, about 50% under full canopy, falling steeply below ~10 px.
-        x = 0.25 * (px - 12) + self.model_strength - 4.5 * canopy - 2.5 * self.compression_penalty + 1.5
+        # Assumed curve (replace with measured recall once real images exist): about 97% for a
+        # person in the open, about 35% under full canopy, falling steeply below ~10 px. The pixel
+        # benefit levels off at ~20 px: flying lower adds pixels but does not remove tree cover.
+        x = (min(0.25 * (px - 12), 2.0) + self.model_strength - 4.5 * canopy
+             - 2.5 * self.compression_penalty + 1.5)
         return _logistic(x)
 
     def detect(self, frame: Frame) -> list[Detection]:

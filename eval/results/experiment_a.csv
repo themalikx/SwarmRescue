@@ -1,9 +1,9 @@
 altitude_m,config,person_px,recall,false_alarms_per_frame,kb_per_frame,kb_per_minute
-40,"edge (tiled nano, full frame)",35.7,0.982,0.067,0.93,9.0
+40,"edge (tiled nano, full frame)",35.7,0.755,0.073,0.79,7.6
 40,"stream high (1280 px, q50)",11.4,0.391,0.113,40.28,386.7
 40,"stream mid (960 px, q25)",8.6,0.155,0.187,18.29,175.6
 40,"stream low (640 px, q10)",5.7,0.009,0.147,6.41,61.5
-60,"edge (tiled nano, full frame)",23.8,0.882,0.12,0.95,9.1
+60,"edge (tiled nano, full frame)",23.8,0.809,0.12,0.9,8.7
 60,"stream high (1280 px, q50)",7.6,0.245,0.167,40.28,386.7
 60,"stream mid (960 px, q25)",5.7,0.073,0.16,18.29,175.6
 60,"stream low (640 px, q10)",3.8,0.009,0.183,6.41,61.5
