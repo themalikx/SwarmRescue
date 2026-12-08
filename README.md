@@ -19,7 +19,25 @@ cp .env.example .env        # Windows: copy .env.example .env
 python -m pytest
 ```
 
-More commands are added as features land (see the sections below).
+## Run a mission
+
+```bash
+python main.py                         # offline, mock models, automatic approval (evaluation stand-in)
+python main.py --approve terminal      # you approve each sighting with y/n
+python main.py --seed 12 --drones 3    # another scenario
+streamlit run dashboard.py             # live map with Approve / Dismiss buttons
+```
+
+Each run writes `runs/<time>/` with the SQLite mission log, the final map and the
+Commander transcript.
+
+## Use Lehmus AI instead of the mock
+
+1. Connect to the university network or VPN.
+2. In `.env` set `LLM_BACKEND=openai`, `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`,
+   `VLM_MODEL` and `LLM_API_STYLE` (`responses` or `chat`).
+3. Check everything works: `python scripts/smoke_test_lehmus.py`
+4. Run `python main.py` or the dashboard as above.
 
 ## Project layout
 

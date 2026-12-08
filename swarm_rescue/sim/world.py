@@ -92,17 +92,21 @@ class World:
         return m
 
     def _stream(self, rng: np.random.Generator) -> np.ndarray:
-        """Follow the steepest descent from a high point."""
+        """A stream from a high point, flowing to the lowest neighbour until it reaches a hollow
+        or the map edge."""
         n = self.size
         m = np.zeros((n, n), bool)
-        r, c = np.unravel_index(np.argmax(self.elevation), self.elevation.shape)
-        for _ in range(3 * n):
+        r, c = (int(v) for v in np.unravel_index(np.argmax(self.elevation), self.elevation.shape))
+        for _ in range(2 * n):
             m[r, c] = True
-            nbrs = [(r + dr, c + dc) for dr in (-1, 0, 1) for dc in (-1, 0, 1)
-                    if (dr or dc) and 0 <= r + dr < n and 0 <= c + dc < n and not m[r + dr, c + dc]]
+            nbrs = [(r + dr, c + dc) for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1))
+                    if 0 <= r + dr < n and 0 <= c + dc < n and not m[r + dr, c + dc]]
             if not nbrs:
                 break
-            r, c = min(nbrs, key=lambda p: self.elevation[p] + rng.normal(0, 0.5))
+            nxt = min(nbrs, key=lambda p: self.elevation[p])
+            if self.elevation[nxt] > self.elevation[r, c] + 1.0:   # reached a hollow
+                break
+            r, c = nxt
         return m
 
     # ---------- victims ----------

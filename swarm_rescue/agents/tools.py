@@ -5,6 +5,7 @@ Tools return JSON strings so both a language model and the mock policies can rea
 
 from __future__ import annotations
 
+import functools
 import json
 import math
 
@@ -17,6 +18,18 @@ from ..sim.probability import probability_map
 from ..sim.sectors import partition_area
 from ..sim.world import Cell
 from ..mission.state import MissionState, distance_from_home
+
+
+def _locked(state: MissionState):
+    """Agent Framework may run parallel tool calls in worker threads; serialise access to the
+    shared mission state (and the simulator behind it)."""
+    def deco(fn):
+        @functools.wraps(fn)
+        def wrapper(*args, **kwargs):
+            with state.lock:
+                return fn(*args, **kwargs)
+        return wrapper
+    return deco
 
 
 def _j(obj) -> str:
@@ -47,6 +60,7 @@ def dispatcher_tools(state: MissionState) -> list:
     sim = state.sim
 
     @tool
+    @_locked(state)
     def plan_search(n_sectors: int) -> str:
         """Build the probability map from the last-seen point and terrain, then split the most likely
         area into n_sectors sectors (one per drone). Returns a summary of each sector."""
@@ -65,6 +79,7 @@ def dispatcher_tools(state: MissionState) -> list:
         return _fly(drone_id, cells, sector)
 
     @tool
+    @_locked(state)
     def assign_sector(drone_id: int, sector: int) -> str:
         """Send a drone to search the unsearched cells of a sector (lawnmower pattern).
         The command passes the safety gate; the result says whether it was approved and why."""
@@ -96,6 +111,7 @@ def dispatcher_tools(state: MissionState) -> list:
                    "approved": v.approved, "reason": v.reason})
 
     @tool
+    @_locked(state)
     def reassign_drone(drone_id: int) -> str:
         """Re-plan one drone: send it to the sector with the most unsearched probability that no other
         drone is flying. If every sector is busy, it takes the far half of the busiest one."""
@@ -118,6 +134,7 @@ def dispatcher_tools(state: MissionState) -> list:
         return _fly(drone_id, cells[len(cells) // 2:], busy["sector"])
 
     @tool
+    @_locked(state)
     def get_drone_status() -> str:
         """Position, battery, status and remaining cells for every drone, plus sector progress."""
         return _j({"drones": state.drone_status(), "sectors": state.sector_summary()})
@@ -127,6 +144,7 @@ def dispatcher_tools(state: MissionState) -> list:
 
 def vision_tools(state: MissionState, vlm: VLMChecker) -> list:
     @tool
+    @_locked(state)
     def list_new_sightings() -> str:
         """Onboard detections that have not been checked yet."""
         return _j([r.public() for r in state.by_status("new")])
@@ -146,6 +164,7 @@ def vision_tools(state: MissionState, vlm: VLMChecker) -> list:
         return _j(rec.public())
 
     @tool
+    @_locked(state)
     def rank_sightings() -> str:
         """Merge sightings of the same spot (DBSCAN, 40 m) and rank all checked sightings, most
         convincing first. Nothing is deleted; low-ranked sightings stay visible to the human."""
@@ -168,11 +187,13 @@ def vision_tools(state: MissionState, vlm: VLMChecker) -> list:
 
 def commander_tools(state: MissionState) -> list:
     @tool
+    @_locked(state)
     def get_mission_status() -> str:
         """Overall mission picture: time, coverage, drones, sighting counts and pending approvals."""
         return _j(state.summary())
 
     @tool
+    @_locked(state)
     def request_human_approval(sighting_id: int, summary: str) -> str:
         """Ask the human incident commander to approve a sighting before anyone is told to act on it."""
         return state.request_approval(int(sighting_id), summary)
@@ -188,6 +209,7 @@ def comms_tools(state: MissionState) -> list:
         return rec
 
     @tool
+    @_locked(state)
     def broadcast_message(sighting_id: int, text: str) -> str:
         """Play a message through the loudspeaker of the drone nearest the approved sighting."""
         rec = _approved(sighting_id)
@@ -199,6 +221,7 @@ def comms_tools(state: MissionState) -> list:
         return f"broadcast via drone {rec.s.drone_id}"
 
     @tool
+    @_locked(state)
     def notify_ground_team(sighting_id: int, text: str) -> str:
         """Send the ground rescue team the location of an approved sighting with a short brief."""
         rec = _approved(sighting_id)

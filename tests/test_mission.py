@@ -43,9 +43,18 @@ def test_no_rejected_command_storms_and_few_model_calls():
 def test_route_fits_battery():
     from swarm_rescue.agents.tools import fit_route_to_battery
     m, _ = run(5)
+    from swarm_rescue.sim.drone import Status
+    for other in m.sim.drones.values():
+        other.status = Status.CHARGING          # keep separation out of this test
     d = m.sim.drones[0]
-    d.x, d.y, d.battery = d.home[0], d.home[1], 0.3
+    d.x, d.y, d.battery, d.status = d.home[0], d.home[1], 0.3, Status.IDLE
     cells = [(r, c) for r in range(30) for c in range(30)]
     route = fit_route_to_battery(m.sim, d, cells)
     assert 0 < len(route) < 100
     assert m.sim.api.scan_cells(0, route, ordered=True).approved
+
+
+def test_runs_are_reproducible():
+    _, a = run(6)
+    _, b = run(6)
+    assert (a.t_end_min, a.sightings, a.llm_calls) == (b.t_end_min, b.sightings, b.llm_calls)

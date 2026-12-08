@@ -11,6 +11,7 @@ Both return Detection objects in the coordinates of the rendered frame.
 from __future__ import annotations
 
 import math
+import zlib
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -57,7 +58,8 @@ class SimulatedDetector:
         return _logistic(x)
 
     def detect(self, frame: Frame) -> list[Detection]:
-        rng = np.random.default_rng(self.seed + hash(frame.image.tobytes()[:2048]) % 100000)
+        # stable per-frame seed (Python's hash() changes between runs, crc32 does not)
+        rng = np.random.default_rng(self.seed + zlib.crc32(frame.image.tobytes()[::97]))
         out: list[Detection] = []
         p = self.p_detect(frame.canopy)
         for i, b in enumerate(frame.people):

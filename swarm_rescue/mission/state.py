@@ -46,6 +46,7 @@ class MissionLog:
     def __init__(self, db_path: Path | None):
         self.rows: list[dict] = []
         self.db = None
+        self._lock = threading.Lock()   # tools may run in parallel worker threads
         if db_path:
             db_path.parent.mkdir(parents=True, exist_ok=True)
             self.db = sqlite3.connect(str(db_path), check_same_thread=False)
@@ -53,10 +54,12 @@ class MissionLog:
 
     def add(self, t: float, kind: str, data: dict) -> None:
         row = {"t": round(t, 1), "kind": kind, **data}
-        self.rows.append(row)
-        if self.db:
-            self.db.execute("INSERT INTO log VALUES (?,?,?,?)", (t, time.time(), kind, json.dumps(data, default=str)))
-            self.db.commit()
+        with self._lock:
+            self.rows.append(row)
+            if self.db:
+                self.db.execute("INSERT INTO log VALUES (?,?,?,?)",
+                                (float(t), time.time(), kind, json.dumps(data, default=str)))
+                self.db.commit()
 
 
 @dataclass
