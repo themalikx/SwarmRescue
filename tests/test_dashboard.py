@@ -14,7 +14,17 @@ def test_dashboard_renders_and_runs():
     while time.time() < deadline and not runner.mission.state.pending_approvals() and not runner.mission.done:
         time.sleep(0.2)
     runner.paused = True
+    time.sleep(1.5)
     at.run()
     assert not at.exception
     assert any(m.label == "Mission time" for m in at.metric)
+    assert any(m.label == "Agent model: avg per call" for m in at.metric)
+    # a click is queued and applied by the mission thread, even while paused
+    pending = runner.mission.state.pending_approvals()
+    if pending:
+        runner.decide(pending[0], False)
+        deadline = time.time() + 10
+        while time.time() < deadline and runner.mission.state.pending_approvals():
+            time.sleep(0.1)
+        assert pending[0] not in runner.mission.state.pending_approvals()
     runner.stop()
