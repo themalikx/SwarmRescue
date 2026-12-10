@@ -14,6 +14,8 @@ import numpy as np
 from PIL import Image
 
 from .synthetic import Box, Frame
+
+DEFAULT_MODEL = Path(__file__).resolve().parents[2] / "models" / "yolo11n.onnx"
 from .tiling import make_tiles, nms
 
 
@@ -32,7 +34,7 @@ def letterbox(img: np.ndarray, size: int = 640) -> tuple[np.ndarray, float, tupl
 class OnnxYoloDetector:
     """YOLO (v8/11 ONNX export, output 1 x (4+classes) x N) on full frames or tiles."""
 
-    def __init__(self, model_path: str | Path = "models/yolo11n.onnx", threshold: float = 0.25,
+    def __init__(self, model_path: str | Path = DEFAULT_MODEL, threshold: float = 0.25,
                  tile: int | None = 640, overlap: float = 0.2, person_class: int = 0, input_size: int = 640):
         import onnxruntime as ort
         self.session = ort.InferenceSession(str(model_path), providers=["CPUExecutionProvider"])

@@ -39,21 +39,26 @@ class MissionResult:
 
 
 def build_simulation(settings: Settings, mode: str = "onboard", detector: str = "simulated",
-                     loss_prob: float = 0.0) -> Simulator:
+                     loss_prob: float = 0.0, images=None) -> Simulator:
+    """detector: "simulated", "onnx" or "yolo". images: None for drawn images, a dataset folder
+    path for real photos, or a ready vision.scene object (reused to avoid reloading the dataset)."""
+    from ..vision.scene import make_scene
     m = settings.mission
     world = World(size=m.grid_size, cell_size=m.cell_size_m, seed=m.seed, n_victims=m.n_victims)
     det = make_detector(detector, altitude_m=m.altitude_m, seed=m.seed) if detector == "simulated" else make_detector(detector)
     sim = Simulator(world, m, radio=RadioLink(loss_prob=loss_prob, seed=m.seed))
-    sim.sensor = make_onboard_sensor(det, mode=mode, clock=lambda: sim.t)
+    scene = images if hasattr(images, "capture") else make_scene(images)
+    sim.sensor = make_onboard_sensor(det, mode=mode, clock=lambda: sim.t, scene=scene)
     return sim
 
 
 class Mission:
     def __init__(self, settings: Settings, approver=None, mode: str = "onboard", detector: str = "simulated",
-                 run_dir: Path | None = None, step_s: float = 5.0, steps_per_tick: int = 6):
+                 run_dir: Path | None = None, step_s: float = 5.0, steps_per_tick: int = 6, images=None):
         from ..agents.team import build_team     # local import avoids a cycle
         self.settings = settings
-        self.sim = build_simulation(settings, mode, detector)
+        self.sim = build_simulation(settings, mode, detector, images=images)
+        self.detector_kind = detector
         self.state = MissionState(self.sim, MissionLog(run_dir / "mission.db" if run_dir else None))
         self.vlm = VLMChecker(settings.llm, seed=settings.mission.seed)
         self.team = build_team(self.state, settings.llm, self.vlm)

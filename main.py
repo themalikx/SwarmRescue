@@ -32,6 +32,8 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--mode", choices=["onboard", "stream"], default="onboard")
     p.add_argument("--detector", choices=["simulated", "onnx", "yolo"], default="simulated",
                    help="onnx/yolo run a real model; on the synthetic placeholder images it will find little")
+    p.add_argument("--images", default=None,
+                   help="dataset folder of real aerial photos (e.g. data/heridal/testImages); default: drawn images")
     p.add_argument("--run-dir", type=Path, default=None, help="where to save the log, map and results")
     p.add_argument("--quiet", action="store_true")
     return p.parse_args()
@@ -45,10 +47,10 @@ async def main() -> None:
     m.max_steps = int(a.minutes * 60 / 5)
     run_dir = a.run_dir or Path("runs") / time.strftime("%Y%m%d-%H%M%S")
     approver = TerminalApprover() if a.approve == "terminal" else AutoApprover()
-    mission = Mission(settings, approver=approver, mode=a.mode, detector=a.detector, run_dir=run_dir)
+    mission = Mission(settings, approver=approver, mode=a.mode, detector=a.detector, run_dir=run_dir, images=a.images)
 
     print(f"SwarmRescue | backend={settings.llm.backend} drones={a.drones} seed={a.seed} mode={a.mode} "
-          f"detector={a.detector} | log: {run_dir}")
+          f"detector={a.detector} images={a.images or 'synthetic'} | log: {run_dir}")
     shown = 0
 
     def on_tick(ms: Mission) -> None:

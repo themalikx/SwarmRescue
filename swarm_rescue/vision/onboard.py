@@ -50,15 +50,19 @@ def capture(world: World, drone: Drone, cell: Cell, camera: Camera, visit: int =
 
 
 def make_onboard_sensor(detector: Detector, mode: str = "onboard", camera: Camera | None = None,
-                        clock=lambda: 0.0):
+                        clock=lambda: 0.0, scene=None):
+    """scene: what the camera sees (vision.scene.SyntheticScene by default, or DatasetScene)."""
     camera = camera or Camera()
+    if scene is None:
+        from .scene import SyntheticScene
+        scene = SyntheticScene()
     counter = {"n": 0}
     stats = {"frames": 0, "seconds": 0.0}      # onboard detector timing, shown in the dashboard
     visits: dict[Cell, int] = {}
 
     def sensor(drone: Drone, cell: Cell, world: World) -> list[Packet]:
         visits[cell] = visit = visits.get(cell, 0) + 1
-        frame, victims = capture(world, drone, cell, camera, visit)
+        frame, victims = scene.capture(world, drone, cell, camera, visit)
         packets: list[Packet] = []
         if mode == "stream":
             degraded, nbytes = compress_like_stream(frame.image)
@@ -87,4 +91,5 @@ def make_onboard_sensor(detector: Detector, mode: str = "onboard", camera: Camer
 
     sensor.stats = stats
     sensor.detector_name = getattr(detector, "name", type(detector).__name__)
+    sensor.scene_name = scene.name
     return sensor
