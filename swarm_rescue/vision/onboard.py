@@ -8,6 +8,8 @@ frame is compressed and sent, and detection happens at the ground station.
 
 from __future__ import annotations
 
+import time
+
 from dataclasses import dataclass
 
 from ..sim.drone import Drone
@@ -51,6 +53,7 @@ def make_onboard_sensor(detector: Detector, mode: str = "onboard", camera: Camer
                         clock=lambda: 0.0):
     camera = camera or Camera()
     counter = {"n": 0}
+    stats = {"frames": 0, "seconds": 0.0}      # onboard detector timing, shown in the dashboard
     visits: dict[Cell, int] = {}
 
     def sensor(drone: Drone, cell: Cell, world: World) -> list[Packet]:
@@ -61,7 +64,11 @@ def make_onboard_sensor(detector: Detector, mode: str = "onboard", camera: Camer
             degraded, nbytes = compress_like_stream(frame.image)
             packets.append(Packet(drone.did, "stream_frame", nbytes))
             frame = Frame(degraded, frame.people, frame.decoys, frame.canopy)
-        for det in detector.detect(frame):
+        t0 = time.perf_counter()
+        detections = detector.detect(frame)
+        stats["frames"] += 1
+        stats["seconds"] += time.perf_counter() - t0
+        for det in detections:
             counter["n"] += 1
             crop = jpeg_bytes(crop_with_context(frame.image, det.box))
             fx, fy = det.box.center
@@ -78,4 +85,6 @@ def make_onboard_sensor(detector: Detector, mode: str = "onboard", camera: Camer
                 packets.append(Packet(drone.did, "detection", 0, s))
         return packets
 
+    sensor.stats = stats
+    sensor.detector_name = getattr(detector, "name", type(detector).__name__)
     return sensor

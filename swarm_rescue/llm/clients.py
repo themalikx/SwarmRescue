@@ -8,6 +8,7 @@ backend "openai" -> Agent Framework OpenAI client pointed at Lehmus or any
 from __future__ import annotations
 
 import base64
+import time
 import json
 import re
 from dataclasses import dataclass
@@ -72,6 +73,7 @@ class VLMChecker:
     def __init__(self, llm: LLMSettings, seed: int = 0):
         self.llm = llm
         self.calls = 0
+        self.seconds = 0.0          # total time waiting for the vision model
         self._rng = np.random.default_rng(seed)
         self._client = None
         if llm.backend == "openai":
@@ -79,6 +81,17 @@ class VLMChecker:
             self._client = AsyncOpenAI(api_key=llm.api_key, base_url=llm.base_url, timeout=llm.timeout)
 
     async def check(self, crop_jpeg: bytes, truth_victim: int | None = None) -> VLMVerdict:
+        t0 = time.perf_counter()
+        try:
+            return await self._check(crop_jpeg, truth_victim)
+        finally:
+            self.seconds += time.perf_counter() - t0
+
+    @property
+    def avg_seconds(self) -> float:
+        return self.seconds / self.calls if self.calls else 0.0
+
+    async def _check(self, crop_jpeg: bytes, truth_victim: int | None = None) -> VLMVerdict:
         self.calls += 1
         if self._client is None:
             return self._mock(truth_victim)

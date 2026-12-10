@@ -162,4 +162,18 @@ class Mission:
             vlm_calls=self.vlm.calls,
             radio_kb=round(self.sim.radio.total_bytes / 1024, 1),
             unsafe_blocked=sum(1 for v in self.sim.gate.log if not v.approved),
+            extra=self.timing(),
         )
+
+    def timing(self) -> dict:
+        """Average time per agent model call, vision model call and onboard detector frame."""
+        st = self.state
+        stats = getattr(self.sim.sensor, "stats", {"frames": 0, "seconds": 0.0})
+        return {
+            "llm_calls": st.llm_calls,
+            "llm_avg_ms": round(1000 * st.llm_seconds / st.llm_calls, 1) if st.llm_calls else 0.0,
+            "vlm_calls": self.vlm.calls,
+            "vlm_avg_ms": round(1000 * self.vlm.avg_seconds, 1),
+            "detector_frames": stats["frames"],
+            "detector_avg_ms": round(1000 * stats["seconds"] / stats["frames"], 1) if stats["frames"] else 0.0,
+        }

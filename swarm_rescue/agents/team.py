@@ -2,11 +2,12 @@
 
 The Commander is the supervisor. The Dispatcher, Vision Analyst and Comms
 agents are given to it as tools (Agent.as_tool), so it decides who works on
-what. Every model call is counted by a chat middleware.
+what. Every model call is counted and timed by a chat middleware.
 """
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 
 from agent_framework import Agent, chat_middleware
@@ -30,7 +31,11 @@ def build_team(state: MissionState, llm: LLMSettings, vlm: VLMChecker) -> Team:
     @chat_middleware
     async def count_calls(context, call_next):
         state.llm_calls += 1
-        await call_next()
+        t0 = time.perf_counter()
+        try:
+            await call_next()
+        finally:
+            state.llm_seconds += time.perf_counter() - t0
 
     def client(policy):
         return make_chat_client(llm, policy)

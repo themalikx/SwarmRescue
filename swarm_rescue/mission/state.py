@@ -74,6 +74,7 @@ class MissionState:
     drone_sector: dict[int, int] = field(default_factory=dict)
     found_t: dict[int, float] = field(default_factory=dict)       # victim id -> time confirmed
     llm_calls: int = 0
+    llm_seconds: float = 0.0      # total time spent waiting for the agents' model
     lock: threading.RLock = field(default_factory=threading.RLock)
 
     @property

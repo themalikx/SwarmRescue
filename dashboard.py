@@ -24,6 +24,14 @@ from swarm_rescue.ui.runner import MissionRunner
 st.set_page_config(page_title="SwarmRescue", layout="wide")
 
 
+def fmt_ms(ms: float) -> str:
+    if ms <= 0:
+        return "-"
+    if ms < 1:
+        return "< 1 ms"
+    return f"{ms:.0f} ms" if ms < 1000 else f"{ms / 1000:.1f} s"
+
+
 def new_runner(seed: int, drones: int, victims: int) -> MissionRunner:
     s = load_settings()
     s.mission.seed, s.mission.n_drones, s.mission.n_victims = seed, drones, victims
@@ -68,6 +76,14 @@ def live() -> None:
         k[3].metric("Sightings", len(state.sightings))
         k[4].metric("Model calls", state.llm_calls)
         k[5].metric("Found", f"{sum(v.found for v in m.sim.world.victims)}/{len(m.sim.world.victims)}")
+        t = m.timing()
+        g = st.columns(3)
+        g[0].metric("Agent model: avg per call", fmt_ms(t["llm_avg_ms"]),
+                    help=f"{t['llm_calls']} calls to the agents' language model ({m.settings.llm.model}).")
+        g[1].metric("Vision model: avg per call", fmt_ms(t["vlm_avg_ms"]),
+                    help=f"{t['vlm_calls']} image checks by the vision model ({m.settings.llm.vlm_model}).")
+        g[2].metric("Onboard detector: avg per frame", fmt_ms(t["detector_avg_ms"]),
+                    help=f"{t['detector_frames']} frames processed by {getattr(m.sim.sensor, 'detector_name', 'detector')}.")
 
         left, right = st.columns([3, 2])
         with left:

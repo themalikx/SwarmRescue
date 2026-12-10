@@ -68,7 +68,9 @@ async def main() -> None:
     for msg in mission.state.messages:
         print(f"MESSAGE to {msg['to']} via {msg['via']}: {msg['text']}")
     print("\nRESULT", json.dumps(asdict(result), indent=2))
-    print(f"wall time {wall:.1f} s")
+    t = result.extra
+    print(f"wall time {wall:.1f} s | agent model {t['llm_calls']} calls, avg {t['llm_avg_ms']} ms | "
+          f"vision model {t['vlm_calls']} calls, avg {t['vlm_avg_ms']} ms | detector avg {t['detector_avg_ms']} ms/frame")
 
     from swarm_rescue.ui.map_view import draw_map
     run_dir.mkdir(parents=True, exist_ok=True)
