@@ -19,3 +19,6 @@ data/cache/
 *.onnx
 data/*/
 !data/sample_images/
+
+# example overlays are crops of dataset photos: keep them local
+eval/results/yolo_baseline/*.jpg
