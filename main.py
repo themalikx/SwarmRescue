@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import sys
 import time
 from dataclasses import asdict
 from pathlib import Path
@@ -83,4 +84,6 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
+    # real models may reply with emoji, which a Windows console (cp1252) cannot print
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     asyncio.run(main())

@@ -79,4 +79,6 @@ async def main() -> int:
 
 
 if __name__ == "__main__":
+    # real models may reply with emoji, which a Windows console (cp1252) cannot print
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     raise SystemExit(asyncio.run(main()))
