@@ -22,3 +22,4 @@ data/*/
 
 # example overlays are crops of dataset photos: keep them local
 eval/results/yolo_baseline/*.jpg
+eval/results/yolo_finetuned/*.jpg
