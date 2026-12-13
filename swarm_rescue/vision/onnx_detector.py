@@ -15,8 +15,16 @@ from PIL import Image
 
 from .synthetic import Box, Frame
 
-DEFAULT_MODEL = Path(__file__).resolve().parents[2] / "models" / "yolo11n.onnx"
 from .tiling import make_tiles, nms
+
+MODELS_DIR = Path(__file__).resolve().parents[2] / "models"
+STOCK_MODEL = MODELS_DIR / "yolo11n.onnx"                 # COCO weights, as released
+FINETUNED_MODEL = MODELS_DIR / "heridal_yolo11n.onnx"     # scripts/train_yolo.py, trained on HERIDAL tiles
+
+
+def default_model() -> Path:
+    """The fine-tuned model when it has been trained, else the stock one (models are not in git)."""
+    return FINETUNED_MODEL if FINETUNED_MODEL.exists() else STOCK_MODEL
 
 
 def letterbox(img: np.ndarray, size: int = 640) -> tuple[np.ndarray, float, tuple[int, int]]:
@@ -34,9 +42,11 @@ def letterbox(img: np.ndarray, size: int = 640) -> tuple[np.ndarray, float, tupl
 class OnnxYoloDetector:
     """YOLO (v8/11 ONNX export, output 1 x (4+classes) x N) on full frames or tiles."""
 
-    def __init__(self, model_path: str | Path = DEFAULT_MODEL, threshold: float = 0.25,
+    def __init__(self, model_path: str | Path | None = None, threshold: float = 0.25,
                  tile: int | None = 640, overlap: float = 0.2, person_class: int = 0, input_size: int = 640):
         import onnxruntime as ort
+        model_path = model_path or default_model()
+        self.model_path = Path(model_path)
         self.session = ort.InferenceSession(str(model_path), providers=["CPUExecutionProvider"])
         self.input_name = self.session.get_inputs()[0].name
         self.threshold, self.tile, self.overlap = threshold, tile, overlap

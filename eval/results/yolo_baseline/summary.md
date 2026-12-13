@@ -1,4 +1,4 @@
-# Untrained YOLO baseline
+# YOLO on aerial photos: resized vs tiled (stock, untrained)
 
 Model `yolo11n.onnx`, threshold 0.25, 101 images from `data\heridal\testImages`, median person width 56 px.
 

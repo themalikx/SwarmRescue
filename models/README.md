@@ -12,5 +12,13 @@ yolo export model=yolo11n.pt format=onnx imgsz=640 opset=12
 move yolo11n.onnx models\          # macOS/Linux: mv yolo11n.onnx models/
 ```
 
-A fine-tuned model (trained on HERIDAL tiles) can be exported the same way and passed with
-`--model models/your_model.onnx`.
+## Fine-tuned model (the default real detector)
+
+`heridal_yolo11n.onnx` is YOLO11 nano fine-tuned on HERIDAL tiles (one class, person). The
+project uses it whenever it exists (`--detector onnx`), and falls back to `yolo11n.onnx` if not.
+Also not in git. To create it (needs the dataset, see `data/README.md`, and `requirements-yolo.txt`):
+
+```bash
+python scripts/make_heridal_tiles.py   # data/heridal/trainImages -> data/heridal_yolo/
+python scripts/train_yolo.py           # trains, then writes models/heridal_yolo11n.onnx
+```

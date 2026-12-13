@@ -22,9 +22,30 @@ from swarm_rescue.ui.runner import MissionRunner
 
 st.set_page_config(page_title="SwarmRescue", layout="wide")
 
-DETECTORS = {"Simulated (sensor model)": "simulated", "YOLO11n (real model, ONNX)": "onnx"}
-YOLO_MODEL = PROJECT_ROOT / "models" / "yolo11n.onnx"
-DEFAULT_DATASET = "data/heridal/testImages"
+MODELS = PROJECT_ROOT / "models"
+# label -> (detector kind, model file it needs, or None)
+DETECTORS = {
+    "YOLO11n fine-tuned on HERIDAL": ("onnx", MODELS / "heridal_yolo11n.onnx"),
+    "YOLO11n stock (COCO)": ("onnx-stock", MODELS / "yolo11n.onnx"),
+    "Simulated (sensor model)": ("simulated", None),
+}
+DEFAULT_DATASET = "data/heridal/testImages"     # the fine-tuned model never saw these (trained on trainImages)
+REAL_MODELS_DOC = {"onnx": "scripts/train_yolo.py", "onnx-stock": "models/README.md"}
+
+
+def available(label: str) -> bool:
+    model = DETECTORS[label][1]
+    return model is None or model.exists()
+
+
+def default_setup() -> tuple[str, str | None]:
+    """Detector kind and images for the first mission: the fine-tuned model on real photos
+    when both are on disk, else the simulated detector on drawn images."""
+    label = next(iter(DETECTORS))
+    data = PROJECT_ROOT / DEFAULT_DATASET
+    if available(label) and data.exists():
+        return DETECTORS[label][0], str(data)
+    return "simulated", None
 
 
 def fmt_ms(ms: float) -> str:
@@ -62,15 +83,20 @@ with st.sidebar:
     drones = st.slider("Drones", 2, 6, 4)
     victims = st.slider("Lost people", 1, 3, 1)
 
-    det_label = st.selectbox("Onboard detector", list(DETECTORS),
-                             help="Simulated: calibrated sensor model, instant. YOLO11n: the real detector, "
-                                  "tiled, about 0.3 s per camera frame on a CPU.")
-    detector = DETECTORS[det_label]
+    labels = list(DETECTORS)
+    first_ok = next((i for i, lab in enumerate(labels) if available(lab)), len(labels) - 1)
+    det_label = st.selectbox("Onboard detector", labels, index=first_ok,
+                             help="Fine-tuned: YOLO11n trained on HERIDAL aerial photos (recall 0.90 on the "
+                                  "test photos). Stock: the same model with COCO weights (recall 0.28). Both "
+                                  "run tiled, about 0.3 s per camera frame on a CPU. Simulated: calibrated "
+                                  "sensor model, instant, for drawn images.")
+    detector, model_file = DETECTORS[det_label]
     problems = []
-    if detector == "onnx" and not YOLO_MODEL.exists():
-        problems.append("models/yolo11n.onnx is missing (see models/README.md).")
+    if model_file is not None and not model_file.exists():
+        problems.append(f"models/{model_file.name} is missing (see {REAL_MODELS_DOC[detector]}).")
 
     img_mode = st.radio("Camera images", ["Drawn (synthetic)", "Real photos (dataset)"],
+                        index=0 if detector == "simulated" else 1,
                         help="Real photos: each cell the drones image shows a window from a dataset photo; "
                              "cells with the lost person show a labelled person.")
     images = None
@@ -81,7 +107,7 @@ with st.sidebar:
             problems.append(f"{folder} not found (see data/README.md).")
         else:
             images = str(path)
-    if detector == "onnx" and images is None and not problems:
+    if detector != "simulated" and images is None and not problems:
         st.caption("Tip: the real detector finds little on drawn images; use real photos with it.")
     for p in problems:
         st.error(p)
@@ -91,7 +117,8 @@ with st.sidebar:
         scene = load_scene(images) if images else None
         new_runner(int(seed), drones, victims, detector, scene)
     elif "runner" not in st.session_state:
-        new_runner(int(seed), drones, victims, "simulated", None)
+        kind, data = default_setup()
+        new_runner(int(seed), drones, victims, kind, load_scene(data) if data else None)
     runner: MissionRunner = st.session_state.runner
     st.caption(f"This mission: **{runner.detector}** detector, **{runner.images_name}** images. "
                "Changes apply when you click New mission.")

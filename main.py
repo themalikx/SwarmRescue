@@ -31,8 +31,9 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--approve", choices=["auto", "terminal"], default="auto",
                    help="auto = evaluation stand-in for a perfect human; terminal = ask you y/n")
     p.add_argument("--mode", choices=["onboard", "stream"], default="onboard")
-    p.add_argument("--detector", choices=["simulated", "onnx", "yolo"], default="simulated",
-                   help="onnx/yolo run a real model; on the synthetic placeholder images it will find little")
+    p.add_argument("--detector", choices=["simulated", "onnx", "onnx-stock", "yolo"], default="simulated",
+                   help="onnx: YOLO11n fine-tuned on HERIDAL (stock if not trained yet); onnx-stock: stock "
+                        "YOLO11n. Real models need real photos (--images); on drawn images they find little")
     p.add_argument("--images", default=None,
                    help="dataset folder of real aerial photos (e.g. data/heridal/testImages); default: drawn images")
     p.add_argument("--run-dir", type=Path, default=None, help="where to save the log, map and results")

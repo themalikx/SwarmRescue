@@ -30,6 +30,22 @@ def test_missing_dataset_has_a_helpful_error(tmp_path):
         load_dataset(tmp_path / "nope")
 
 
+def test_default_model_is_fine_tuned_with_stock_fallback(tmp_path, monkeypatch):
+    from swarm_rescue.vision import onnx_detector as od
+    tuned, stock = tmp_path / "tuned.onnx", tmp_path / "stock.onnx"
+    monkeypatch.setattr(od, "FINETUNED_MODEL", tuned)
+    monkeypatch.setattr(od, "STOCK_MODEL", stock)
+    assert od.default_model() == stock          # not trained yet (e.g. a fresh clone)
+    tuned.write_bytes(b"")
+    assert od.default_model() == tuned
+
+
+@pytest.mark.skipif(not MODEL.exists(), reason="models/yolo11n.onnx not present (see models/README.md)")
+def test_onnx_stock_kind_loads_the_stock_model():
+    from swarm_rescue.vision.detector import make_detector
+    assert make_detector("onnx-stock").model_path == MODEL
+
+
 @pytest.mark.skipif(not MODEL.exists(), reason="models/yolo11n.onnx not present (see models/README.md)")
 def test_onnx_detector_runs_tiled_and_resized():
     from swarm_rescue.vision.onnx_detector import OnnxYoloDetector

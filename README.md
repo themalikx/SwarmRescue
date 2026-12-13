@@ -41,17 +41,31 @@ Commander transcript.
 
 ## Real detector (YOLO) and the dataset
 
-The default detector is a simulated sensor model, so everything runs without images. A real
-detector is included: stock YOLO11 nano exported to ONNX and run with `onnxruntime` (no PyTorch),
-with tiled inference.
+The real detector is YOLO11 nano exported to ONNX and run with `onnxruntime` (no PyTorch), with
+tiled inference at full resolution. The default real model is **YOLO11n fine-tuned on HERIDAL**
+(`models/heridal_yolo11n.onnx`); if it has not been trained yet, the stock COCO model is used.
 
-* Model: see `models/README.md` (`models/yolo11n.onnx`, not in git).
+* Detectors: `--detector onnx` (fine-tuned), `--detector onnx-stock` (stock COCO weights),
+  `--detector simulated` (sensor model; the command-line default, so experiments run without
+  images). The dashboard starts with the fine-tuned model on real photos when both are on disk.
+* Models: see `models/README.md` (not in git).
 * Dataset: see `data/README.md` (HERIDAL goes in `data/heridal/`, not in git).
-* Untrained baseline: `python scripts/yolo_baseline.py --images data/heridal/testImages --limit 20`
+* Fine-tune (about 40 min on an RTX 3060 laptop GPU, needs `requirements-yolo.txt`):
+  `python scripts/make_heridal_tiles.py` then `python scripts/train_yolo.py`
+* Evaluate: `python scripts/yolo_baseline.py --images data/heridal/testImages --limit 1000 --model models/heridal_yolo11n.onnx`
 
-On a stand-in test set (real people shrunk to about 22 px on a 4000 x 3000 background), stock
-YOLO found **0%** of people when the frame was shrunk to 640 px and **82%** with tiling
-(about 4 s per image on a laptop CPU).
+On all 101 HERIDAL test photos (tiled, threshold 0.25):
+
+| model | recall | precision | false alarms per photo |
+|---|---|---|---|
+| stock YOLO11n | 0.276 | 0.628 | 0.54 |
+| fine-tuned on HERIDAL | **0.896** | 0.662 | 1.52 |
+
+Shrinking the whole photo to 640 px instead of tiling finds almost no one (under 2%) with either model.
+
+```bash
+python main.py --detector onnx --images data/heridal/testImages    # real detector on real photos
+```
 
 ## Experiments
 

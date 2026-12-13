@@ -97,7 +97,7 @@ def main() -> None:
         "false alarms per image": (g.fp.sum() / g.size()).round(2),
         "ms per image": g.ms.mean().round(0),
     })
-    md = (f"# Untrained YOLO baseline\n\nModel `{args.model.name}`, threshold {args.threshold}, "
+    md = (f"# YOLO on aerial photos: resized vs tiled\n\nModel `{args.model.name}`, threshold {args.threshold}, "
           f"{len(samples)} images from `{args.images}`, median person width "
           f"{df.median_person_width_px.median():.0f} px.\n\n{summary.to_markdown()}\n\n"
           "Green boxes: ground truth. Red boxes: detections. See example_*.jpg.\n")
