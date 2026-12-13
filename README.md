@@ -22,14 +22,38 @@ python -m pytest
 ## Run a mission
 
 ```bash
-python main.py                         # offline, mock models, automatic approval (evaluation stand-in)
-python main.py --approve terminal      # you approve each sighting with y/n
-python main.py --seed 12 --drones 3    # another scenario
-streamlit run dashboard.py             # live map with Approve / Dismiss buttons
+streamlit run dashboard.py             # the control room: live map, approvals, settings
+python main.py                         # no human: automatic approval (evaluation stand-in), for tests
+python main.py --seed 12 --drones 3 --description "red jacket"
 ```
 
-Each run writes `runs/<time>/` with the SQLite mission log, the final map and the
-Commander transcript.
+Humans approve sightings only in the dashboard. `main.py` is for unattended runs and
+experiments. Each run writes `runs/<time>/` with the SQLite mission log, the final map
+and the Commander transcript.
+
+## Dashboard features
+
+* **Search area.** Choose a synthetic forest, or a **real place**. Search for a place by name
+  (Nominatim), click the map to set the last-seen point and the base camp. The 1.5 km
+  search square is centred on the last-seen point. With *real terrain* on, forests, paths,
+  streams and lakes come from OpenStreetMap (Overpass API) and ground height from Open-Meteo.
+  The live map is drawn on OpenStreetMap tiles, and the ground team gets latitude and longitude.
+  Downloads are cached in `data/map_cache/`. Without internet the mission falls back to the
+  synthetic forest and says so. The camera still shows HERIDAL photos or drawn images, not
+  imagery of that place.
+* **Person description** (optional, free text). The vision model is also asked whether a
+  person *matches* it (from 60 m only clothing colour, posture and large objects are visible).
+  A match adds 0.10 to the rank score. A mismatch never lowers or hides a sighting. The
+  description is cleaned, limited to 300 characters and given to the models as quoted data.
+* **Approval queue.** Any number of sightings can wait at once, best first, each with how long
+  it has waited. A pop-up appears for each new one. The mission never pauses for you.
+* **Watch drone.** While a sighting waits, the nearest drone with enough battery circles over
+  it (at most 2 drones at a time). The others keep searching. If its battery runs low,
+  another drone takes over. Dismissing a sighting releases the drone. Approving keeps it there
+  as a marker and loudspeaker.
+* **Batteries at the base.** A limited stock of charged spares (default 8), 4 chargers, and
+  40 min to charge a battery fully. A landing drone swaps in 2 min, or waits on the pad if
+  no charged battery is ready. All of this can be set in the sidebar.
 
 ## Use Lehmus AI instead of the mock
 
@@ -89,12 +113,13 @@ Results (tables, charts and `summary.md`) are written to `eval/results/`.
 ```
 swarm_rescue/
   config.py        settings from .env
-  sim/             grid world, drones, radio link, flight API, safety gate
+  sim/             grid world, drones, batteries at the base, radio link, flight API, safety gate
   vision/          synthetic images, tiling, onboard detector, crops
+  geo/             real places: map frame, place search, map tiles, OpenStreetMap terrain
   llm/             model clients (mock and OpenAI-compatible)
   agents/          Commander, Dispatcher, Vision Analyst, Comms
-  mission/         shared mission state, orchestration, human approval
-  ui/              live map
+  mission/         shared mission state, orchestration, human approval, watch drones, description
+  ui/              live map and the dashboard's mission runner
 eval/              experiments A (edge vs stream) and B (agents vs fixed plan)
 scripts/           Lehmus smoke test
 tests/             pytest suite

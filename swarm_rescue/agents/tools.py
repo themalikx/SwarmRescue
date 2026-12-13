@@ -17,7 +17,9 @@ from ..llm.clients import VLMChecker
 from ..sim.probability import probability_map
 from ..sim.sectors import partition_area
 from ..sim.world import Cell
+from ..mission.description import match_bonus
 from ..mission.state import MissionState, distance_from_home
+from ..mission.watch import start_watch, watcher_of
 
 
 def _locked(state: MissionState):
@@ -170,7 +172,8 @@ def dispatcher_tools(state: MissionState) -> list:
 
 def rank_all(state: MissionState) -> list:
     """Score every checked sighting (onboard score + vision verdict + repeat sightings of the same
-    spot, merged with DBSCAN at 40 m). Returns them best first. Nothing is removed."""
+    spot, merged with DBSCAN at 40 m, + a small bonus when it matches the person's description).
+    Returns them best first. Nothing is removed, and a mismatch never lowers the score."""
     recs = [r for r in state.sightings.values() if r.vlm is not None]
     if not recs:
         return []
@@ -181,7 +184,8 @@ def rank_all(state: MissionState) -> list:
         v = r.vlm
         p_person = v.confidence if v.person else 1 - v.confidence
         r.cluster = int(lab)
-        r.rank_score = min(1.0, 0.35 * r.s.score + 0.65 * p_person + 0.05 * (counts[lab] - 1))
+        r.rank_score = min(1.0, 0.35 * r.s.score + 0.65 * p_person + 0.05 * (counts[lab] - 1)
+                           + (match_bonus(v.match) if v.person else 0.0))
     return sorted(recs, key=lambda r: -r.rank_score)
 
 
@@ -202,11 +206,11 @@ def vision_tools(state: MissionState, vlm: VLMChecker) -> list:
         if rec is None:
             return _j({"error": f"no sighting {sighting_id}"})
         if rec.vlm is None:
-            rec.vlm = await vlm.check(rec.s.crop_jpeg, rec.s.truth_victim)
+            rec.vlm = await vlm.check(rec.s.crop_jpeg, rec.s.truth_victim, state.person_description)
             if rec.status == "new":
                 rec.status = "checked"
             state.record("vlm_check", sighting_id=rec.s.sid, person=rec.vlm.person,
-                         confidence=round(rec.vlm.confidence, 2))
+                         confidence=round(rec.vlm.confidence, 2), match=rec.vlm.match)
         return _j(rec.public())
 
     @tool
@@ -229,8 +233,13 @@ def commander_tools(state: MissionState) -> list:
     @tool
     @_locked(state)
     def request_human_approval(sighting_id: int, summary: str) -> str:
-        """Ask the human incident commander to approve a sighting before anyone is told to act on it."""
-        return state.request_approval(int(sighting_id), summary)
+        """Ask the human incident commander to approve a sighting before anyone is told to act on it.
+        The nearest drone that can spare the battery circles over the spot while the human decides;
+        the other drones keep searching."""
+        out = state.request_approval(int(sighting_id), summary)
+        if out.startswith("approval requested"):
+            out += "; " + start_watch(state, int(sighting_id))
+        return out
 
     return [get_mission_status, request_human_approval]
 
@@ -249,10 +258,11 @@ def comms_tools(state: MissionState) -> list:
         rec = _approved(sighting_id)
         if rec is None:
             return "refused: this sighting has not been approved by the human"
-        state.messages.append({"t": state.t, "to": "lost person", "via": f"drone {rec.s.drone_id}",
-                               "sighting_id": rec.s.sid, "text": text})
-        state.record("broadcast", sighting_id=rec.s.sid, text=text)
-        return f"broadcast via drone {rec.s.drone_id}"
+        did = watcher_of(state, rec.s.sid)
+        via = f"drone {did} (circling overhead)" if did is not None else f"drone {rec.s.drone_id}"
+        state.messages.append({"t": state.t, "to": "lost person", "via": via, "sighting_id": rec.s.sid, "text": text})
+        state.record("broadcast", sighting_id=rec.s.sid, text=text, via=via)
+        return f"broadcast via {via}"
 
     @tool
     @_locked(state)
@@ -262,7 +272,15 @@ def comms_tools(state: MissionState) -> list:
         if rec is None:
             return "refused: this sighting has not been approved by the human"
         dist, bearing = distance_from_home(state, rec.s.x, rec.s.y)
-        msg = f"{text} [position x={rec.s.x:.0f} m, y={rec.s.y:.0f} m; {dist:.0f} m from base, bearing {bearing:.0f} deg]"
+        ll = state.latlon(rec.s.x, rec.s.y)
+        where = f"lat {ll['lat']:.5f}, lon {ll['lon']:.5f}; " if ll else ""
+        msg = (f"{text} [position {where}x={rec.s.x:.0f} m, y={rec.s.y:.0f} m; {dist:.0f} m from base, "
+               f"bearing {bearing:.0f} deg]")
+        if state.person_description:
+            msg += f' [missing person described as: "{state.person_description}"]'
+        did = watcher_of(state, rec.s.sid)
+        if did is not None:
+            msg += f" [drone {did} is circling over the spot as a marker]"
         state.messages.append({"t": state.t, "to": "ground team", "via": "radio", "sighting_id": rec.s.sid, "text": msg})
         state.record("notify_team", sighting_id=rec.s.sid, text=msg)
         return f"ground team notified: {dist:.0f} m from base, bearing {bearing:.0f} deg"

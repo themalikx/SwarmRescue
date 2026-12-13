@@ -12,6 +12,7 @@ import numpy as np
 from shapely.geometry import Polygon
 
 from ..config import MissionSettings
+from .battery import BatteryBank
 from .drone import Drone, Status
 from .flight_api import SimDroneAPI
 from .radio import TELEMETRY_BYTES, Packet, RadioLink
@@ -29,7 +30,8 @@ def no_sensor(drone: Drone, cell: Cell, world: World) -> list[Packet]:
 @dataclass
 class Event:
     t: float
-    kind: str            # "sector_done" | "low_battery" | "back_home" | "link_lost" | "link_back"
+    kind: str            # "sector_done" | "low_battery" | "back_home" | "no_battery" | "battery_available"
+                         # | "ready" | "link_lost" | "link_back"
     drone_id: int
     detail: str = ""
 
@@ -49,6 +51,7 @@ class Simulator:
     gate: SafetyGate = field(init=False)
     api: SimDroneAPI = field(init=False)
     events: deque = field(default_factory=deque)
+    bank: BatteryBank = field(init=False)
     _rng: np.random.Generator = field(init=False)
 
     def __post_init__(self) -> None:
@@ -67,6 +70,7 @@ class Simulator:
                                min_separation_m=s.min_separation_m, max_altitude_m=s.max_altitude_m,
                                battery_reserve=s.battery_reserve)
         self.api = SimDroneAPI(w, self.drones, self.gate)
+        self.bank = BatteryBank(s.spare_batteries, s.chargers, s.charge_minutes * 60)
 
     def remaining_cells(self, drone_id: int) -> list[Cell]:
         """Cells assigned to a drone that it has not searched yet."""
@@ -74,8 +78,12 @@ class Simulator:
 
     def step(self, dt: float = 5.0) -> None:
         self.t += dt
+        self.bank.step(dt)
         for d in self.drones.values():
             was = d.status
+            if d.status == Status.CHARGING and not d.swap_ready and self.bank.take():
+                d.swap_ready = True
+                self.events.append(Event(self.t, "battery_available", d.did))
             # random link outages (the drone keeps flying and detecting)
             if self.link_drop_prob and self._rng.random() < self.link_drop_prob:
                 d.link_ok = not d.link_ok
@@ -106,7 +114,12 @@ class Simulator:
             if was == Status.FLYING and d.status == Status.IDLE:
                 self.events.append(Event(self.t, "sector_done", d.did))
             if was == Status.RETURNING and d.status == Status.CHARGING:
+                self.bank.put(d.battery)              # the flat battery goes to a charger
+                d.swap_ready = self.bank.take()
                 self.events.append(Event(self.t, "back_home", d.did))
+                if not d.swap_ready:
+                    self.bank.waits += 1
+                    self.events.append(Event(self.t, "no_battery", d.did, "waiting for a charged battery"))
             if was == Status.CHARGING and d.status == Status.IDLE:
                 self.events.append(Event(self.t, "ready", d.did, "battery swapped"))
         self.radio.retry(lambda did: self.drones[did].link_ok)

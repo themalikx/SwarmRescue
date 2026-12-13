@@ -18,8 +18,13 @@ scikit-learn>=1.4
 matplotlib>=3.8
 pandas>=2.1
 pytest>=8.0
-streamlit>=1.37
+streamlit>=1.45        # width="stretch"
 tabulate>=0.9
+
+# Real places on the map (OpenStreetMap, Nominatim, Overpass, Open-Meteo; no API keys)
+requests>=2.31
+folium>=0.17
+streamlit-folium>=0.22
 
 # Optional: real YOLO detection (large download). Install with:
 #   pip install -r requirements-yolo.txt

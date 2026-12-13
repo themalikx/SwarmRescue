@@ -20,13 +20,15 @@ import matplotlib.pyplot as plt
 from ..config import Settings
 from ..mission.approval import DashboardApprover
 from ..mission.orchestrator import Mission
+from ..mission.watch import watcher_of
 from .map_view import draw_map
 
 
 class MissionRunner:
-    def __init__(self, settings: Settings, run_dir=None, detector: str = "simulated", images=None):
+    def __init__(self, settings: Settings, run_dir=None, detector: str = "simulated", images=None, area=None):
         self.mission = Mission(settings, approver=DashboardApprover(), run_dir=run_dir,
-                               detector=detector, images=images)
+                               detector=detector, images=images, area=area)
+        self.area = area
         self.detector = detector
         self.images_name = getattr(self.mission.sim.sensor, "scene_name", "synthetic")
         self.speed = 2.0               # steps per second (upper bound)
@@ -93,7 +95,15 @@ class MissionRunner:
             rec = st.sightings[sid]
             pending.append({"sid": sid, "summary": st.approvals[sid]["summary"], "crop": rec.s.crop_jpeg,
                             "score": rec.s.score, "drone": rec.s.drone_id, "x": rec.s.x, "y": rec.s.y,
+                            "rank": rec.rank_score, "requested_t": st.approvals[sid]["requested_t"],
+                            "watcher": watcher_of(st, sid), "latlon": st.latlon(rec.s.x, rec.s.y),
+                            "match": rec.vlm.match if rec.vlm else None,
                             "vlm": (rec.vlm.person, rec.vlm.confidence, rec.vlm.reason) if rec.vlm else None})
+        pending.sort(key=lambda p: -p["rank"])          # most convincing first
+        decided = [{"sighting_id": sid, "decision": "approved" if a["decision"] else "dismissed",
+                    "waited_min": round((a.get("decided_t", st.t) - a["requested_t"]) / 60, 1),
+                    "by": a.get("by", "")}
+                   for sid, a in st.approvals.items() if a.get("decision") is not None]
         return {
             "status": "finished" if m.done else ("paused" if self.paused else "running"),
             "t_min": st.t / 60, "coverage": m.sim.coverage, "n_sightings": len(st.sightings),
@@ -101,7 +111,10 @@ class MissionRunner:
             "timing": m.timing(), "step_s": self.step_seconds,
             "map_png": buf.getvalue(),
             "pending": pending,
-            "messages": list(st.messages[-6:]),
+            "decided": decided[-10:],
+            "bank": m.sim.bank.status(),
+            "place": w.place,
+            "messages": list(reversed(st.messages[-8:])),
             "ranked": sorted((r.public() for r in st.sightings.values()), key=lambda r: -r["rank_score"]),
             "drones": st.drone_status(),
             "transcript": list(m.transcript[-15:]),

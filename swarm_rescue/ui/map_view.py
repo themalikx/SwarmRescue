@@ -27,15 +27,20 @@ def draw_map(state: MissionState, show_truth: bool = False, figsize=(7.2, 7.2)):
     fig, ax = plt.subplots(figsize=figsize)
     extent = (0, ext, ext, 0)          # row 0 at the top
 
-    ax.imshow(w.canopy, cmap=ListedColormap(["#eef3e6", "#d6e5c6", "#b9d3a4", "#9cbf86"]), extent=extent,
-              vmin=0, vmax=1, interpolation="nearest")
+    if w.basemap is not None:          # real place: the OpenStreetMap picture is the background
+        ax.imshow(w.basemap, extent=extent, interpolation="bilinear")
+    else:
+        ax.imshow(w.canopy, cmap=ListedColormap(["#eef3e6", "#d6e5c6", "#b9d3a4", "#9cbf86"]), extent=extent,
+                  vmin=0, vmax=1, interpolation="nearest")
     if state.prob is not None:
         ax.contour(np.linspace(0, ext, w.size), np.linspace(0, ext, w.size), state.prob,
                    levels=4, colors="#6a4ce2", linewidths=0.7, alpha=0.6)
-    feat = np.zeros((w.size, w.size, 4))
-    feat[w.trails] = (0.55, 0.45, 0.3, 0.8)
-    feat[w.streams] = (0.25, 0.45, 0.75, 0.8)
-    ax.imshow(feat, extent=extent, interpolation="nearest")
+    if w.basemap is None:
+        feat = np.zeros((w.size, w.size, 4))
+        feat[w.trails] = (0.55, 0.45, 0.3, 0.8)
+        feat[w.streams] = (0.25, 0.45, 0.75, 0.8)
+        feat[w.water] = (0.25, 0.45, 0.75, 0.5)
+        ax.imshow(feat, extent=extent, interpolation="nearest")
     shade = np.zeros((w.size, w.size, 4))
     shade[sim.searched] = (0.15, 0.15, 0.15, 0.28)
     ax.imshow(shade, extent=extent, interpolation="nearest")
@@ -53,6 +58,12 @@ def draw_map(state: MissionState, show_truth: bool = False, figsize=(7.2, 7.2)):
                    marker=st["marker"], facecolors=st["facecolor"],
                    edgecolors=st["edgecolor"] if st["marker"] != "x" else None,
                    c=st["facecolor"] if st["marker"] == "x" else None, zorder=6, linewidths=1)
+
+    for did, sid in state.watchers.items():          # drones circling over a sighting
+        rec = state.sightings.get(sid)
+        if rec is not None:
+            ax.add_patch(plt.Circle((rec.s.x, rec.s.y), 45, fill=False, ls=":", lw=1.2,
+                                    color=DRONE_COLORS[did % len(DRONE_COLORS)], zorder=6))
 
     for d in sim.drones.values():
         col = DRONE_COLORS[d.did % len(DRONE_COLORS)]
@@ -75,11 +86,16 @@ def draw_map(state: MissionState, show_truth: bool = False, figsize=(7.2, 7.2)):
                Line2D([], [], marker="*", ls="", mfc="#00b894", mec="#005a48", ms=11, label="approved"),
                Line2D([], [], color="#6a4ce2", lw=0.8, label="probability contours")]
     ax.legend(handles=handles, loc="lower right", fontsize=7, framealpha=0.85)
+    if w.basemap is not None:
+        from ..geo.tiles import ATTRIBUTION
+        ax.text(0.995, 0.995, ATTRIBUTION, transform=ax.transAxes, fontsize=6.5, color="#333", ha="right", va="top",
+                bbox=dict(facecolor="white", alpha=0.7, lw=0, pad=1.5), zorder=9)
     ax.set_xlim(0, ext)
     ax.set_ylim(ext, 0)
     ax.set_xticks([])
     ax.set_yticks([])
-    ax.set_title(f"t = {state.t / 60:.1f} min   coverage {sim.coverage:.0%}   sightings {len(state.sightings)}",
+    place = f"{w.place[:40]}   " if w.place else ""
+    ax.set_title(f"{place}t = {state.t / 60:.1f} min   coverage {sim.coverage:.0%}   sightings {len(state.sightings)}",
                  fontsize=10, loc="left")
     fig.tight_layout()
     return fig

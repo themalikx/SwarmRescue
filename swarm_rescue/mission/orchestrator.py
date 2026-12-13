@@ -20,6 +20,7 @@ from ..vision.detector import make_detector
 from ..vision.onboard import make_onboard_sensor
 from .approval import AutoApprover
 from .state import MissionLog, MissionState
+from .watch import maintain_watchers
 
 
 @dataclass
@@ -39,12 +40,18 @@ class MissionResult:
 
 
 def build_simulation(settings: Settings, mode: str = "onboard", detector: str = "simulated",
-                     loss_prob: float = 0.0, images=None) -> Simulator:
+                     loss_prob: float = 0.0, images=None, area=None) -> Simulator:
     """detector: "simulated", "onnx" or "yolo". images: None for drawn images, a dataset folder
-    path for real photos, or a ready vision.scene object (reused to avoid reloading the dataset)."""
+    path for real photos, or a ready vision.scene object (reused to avoid reloading the dataset).
+    area: None for a synthetic forest, or a geo.area.MissionArea (a real place on the map)."""
     from ..vision.scene import make_scene
     m = settings.mission
-    world = World(size=m.grid_size, cell_size=m.cell_size_m, seed=m.seed, n_victims=m.n_victims)
+    if area is None:
+        world = World(size=m.grid_size, cell_size=m.cell_size_m, seed=m.seed, n_victims=m.n_victims)
+    else:
+        world = World(size=m.grid_size, cell_size=m.cell_size_m, seed=m.seed, n_victims=m.n_victims,
+                      last_seen=area.last_seen, home_cell=area.home_cell, terrain=area.terrain,
+                      geo=area.frame, basemap=area.basemap, place=area.name)
     det = make_detector(detector, altitude_m=m.altitude_m, seed=m.seed) if detector == "simulated" else make_detector(detector)
     sim = Simulator(world, m, radio=RadioLink(loss_prob=loss_prob, seed=m.seed))
     scene = images if hasattr(images, "capture") else make_scene(images)
@@ -54,12 +61,15 @@ def build_simulation(settings: Settings, mode: str = "onboard", detector: str = 
 
 class Mission:
     def __init__(self, settings: Settings, approver=None, mode: str = "onboard", detector: str = "simulated",
-                 run_dir: Path | None = None, step_s: float = 5.0, steps_per_tick: int = 6, images=None):
+                 run_dir: Path | None = None, step_s: float = 5.0, steps_per_tick: int = 6, images=None,
+                 area=None):
         from ..agents.team import build_team     # local import avoids a cycle
+        from .description import clean_description
         self.settings = settings
-        self.sim = build_simulation(settings, mode, detector, images=images)
+        self.sim = build_simulation(settings, mode, detector, images=images, area=area)
         self.detector_kind = detector
-        self.state = MissionState(self.sim, MissionLog(run_dir / "mission.db" if run_dir else None))
+        self.state = MissionState(self.sim, MissionLog(run_dir / "mission.db" if run_dir else None),
+                                  person_description=clean_description(settings.mission.person_description))
         self.vlm = VLMChecker(settings.llm, seed=settings.mission.seed)
         self.team = build_team(self.state, settings.llm, self.vlm)
         self.approver = approver or AutoApprover()
@@ -79,9 +89,16 @@ class Mission:
         self.state.record("commander", event=event, reply=reply.text[:500])
 
     async def start(self) -> None:
-        self.state.record("mission_start", last_seen=self.sim.world.last_seen, drones=len(self.sim.drones))
-        await self._ask_commander({"mission_start": True, "n_drones": len(self.sim.drones),
-                                   "last_seen_cell": self.sim.world.last_seen})
+        w = self.sim.world
+        self.state.record("mission_start", last_seen=w.last_seen, drones=len(self.sim.drones),
+                          place=w.place, person_description=self.state.person_description)
+        event = {"mission_start": True, "n_drones": len(self.sim.drones), "last_seen_cell": w.last_seen}
+        if w.geo is not None:
+            event["last_seen_latlon"] = self.state.latlon(*w.cell_center(w.last_seen))
+            event["place"] = w.place
+        if self.state.person_description:
+            event["person_description"] = self.state.person_description
+        await self._ask_commander(event)
         self.started = True
 
     async def tick(self) -> None:
@@ -97,6 +114,7 @@ class Mission:
             self.state.record(f"drone_{e.kind}", drone_id=e.drone_id, detail=e.detail)
 
         self.approver.poll(self.state)
+        maintain_watchers(self.state)
         decided = [sid for sid, a in self.state.approvals.items()
                    if a.get("decision") is not None and sid not in self._announced]
         self._announced.update(decided)
@@ -105,7 +123,8 @@ class Mission:
         # Report a drone when it becomes idle, and again every few ticks if it stays idle
         # (e.g. its re-plan was rejected by the safety gate), never on every tick.
         self._tick += 1
-        idle_now = {d.did for d in self.sim.drones.values() if d.status.value == "idle"}
+        idle_now = {d.did for d in self.sim.drones.values()
+                    if d.status.value == "idle" and d.did not in self.state.watchers}
         self._idle_reported = {d: t for d, t in self._idle_reported.items() if d in idle_now}
         idle = sorted(d for d in idle_now
                       if d not in self._idle_reported or self._tick - self._idle_reported[d] >= self.idle_retry_ticks)

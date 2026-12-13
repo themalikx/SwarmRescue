@@ -36,6 +36,11 @@ class MissionSettings:
     max_altitude_m: float = 120.0
     max_steps: int = 400
     max_passes: int = 2            # a second, targeted pass if the first finds nobody
+    spare_batteries: int = 8       # charged spares at the base (-1 = unlimited)
+    chargers: int = 4              # batteries charging at the same time
+    charge_minutes: float = 40.0   # one battery, empty to full
+    max_watchers: int = 2          # drones that may circle over sightings awaiting the human
+    person_description: str = ""   # what the search team knows about the person (free text)
     seed: int = 7
 
 

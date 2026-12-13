@@ -12,6 +12,7 @@ same idea, so the planner is helped by the map but cannot read the answer.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Any
 
 import numpy as np
 
@@ -42,23 +43,39 @@ class World:
     seed: int = 7
     n_victims: int = 1
     last_seen: Cell | None = None
+    home_cell: Cell | None = None                 # base camp; default: bottom-left corner
+    terrain: Any = None                           # geo.osm.Terrain from a real map, or None (synthetic)
+    geo: Any = None                               # geo.frame.GeoFrame: metres <-> lat/lon, or None
+    basemap: Any = None                           # map image (H x W x 3 uint8) covering the area, or None
+    place: str = ""                               # name of the real place, if any
     elevation: np.ndarray = field(init=False)
     canopy: np.ndarray = field(init=False)        # 0 = open, 1 = dense forest
     trails: np.ndarray = field(init=False)        # bool
     streams: np.ndarray = field(init=False)       # bool
+    water: np.ndarray = field(init=False)         # bool: lakes and ponds, nobody is placed there
     victims: list[Victim] = field(init=False)
     home: tuple[float, float] = field(init=False)
 
     def __post_init__(self) -> None:
         rng = np.random.default_rng(self.seed)
         n = self.size
-        self.elevation = smooth(rng.normal(size=(n, n)), passes=10) * 80 + 300
-        self.canopy = np.clip(smooth(rng.random((n, n)), 4) * 1.6 - 0.25, 0, 1)
-        self.trails = self._random_path(rng, horizontal=True) | self._random_path(rng, horizontal=False)
-        self.streams = self._stream(rng)
+        if self.terrain is None:
+            self.elevation = smooth(rng.normal(size=(n, n)), passes=10) * 80 + 300
+            self.canopy = np.clip(smooth(rng.random((n, n)), 4) * 1.6 - 0.25, 0, 1)
+            self.trails = self._random_path(rng, horizontal=True) | self._random_path(rng, horizontal=False)
+            self.streams = self._stream(rng)
+            self.water = np.zeros((n, n), bool)
+        else:
+            t = self.terrain
+            assert t.canopy.shape == (n, n), "terrain does not match the grid size"
+            self.elevation = np.asarray(t.elevation, float).copy()
+            self.canopy = np.asarray(t.canopy, float).copy()
+            self.trails = np.asarray(t.trails, bool).copy()
+            self.streams = np.asarray(t.streams, bool).copy()
+            self.water = np.asarray(t.water, bool).copy()
         if self.last_seen is None:
             self.last_seen = (int(rng.integers(n // 3, 2 * n // 3)), int(rng.integers(n // 3, 2 * n // 3)))
-        self.home = self.cell_center((n - 1, 0))   # base camp in a corner
+        self.home = self.cell_center(self.home_cell or (n - 1, 0))
         self.victims = [self._place_victim(rng, i) for i in range(self.n_victims)]
 
     # ---------- geometry ----------
@@ -116,7 +133,9 @@ class World:
         steps = int(rng.integers(6, 18))
         for _ in range(steps):
             options = [(r + dr, c + dc) for dr in (-1, 0, 1) for dc in (-1, 0, 1)
-                       if (dr or dc) and self.in_bounds((r + dr, c + dc))]
+                       if (dr or dc) and self.in_bounds((r + dr, c + dc)) and not self.water[r + dr, c + dc]]
+            if not options:
+                break
             w = []
             for p in options:
                 score = 1.0
@@ -128,6 +147,9 @@ class World:
         x, y = self.cell_center((r, c))
         jitter = self.cell_size * 0.35
         return Victim(vid, x + rng.uniform(-jitter, jitter), y + rng.uniform(-jitter, jitter))
+
+    def latlon(self, x: float, y: float) -> tuple[float, float] | None:
+        return self.geo.to_latlon(x, y) if self.geo is not None else None
 
     def victims_in_cell(self, cell: Cell) -> list[Victim]:
         return [v for v in self.victims if self.cell_of(v.x, v.y) == cell]

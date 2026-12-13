@@ -62,6 +62,10 @@ class SafetyGate:
         if cmd.action == "hover":
             if cmd.hover_seconds > 120:
                 return self._decide(False, "hover longer than 120 s", cmd)
+            needed = (cmd.hover_seconds + d.seconds_to_home_from(d.x, d.y)) / d.battery_seconds
+            if d.battery - needed < self.reserve:
+                return self._decide(False, f"battery {d.battery:.0%} too low to hover {cmd.hover_seconds:.0f} s "
+                                           f"and keep the {self.reserve:.0%} reserve", cmd)
             return self._decide(True, "ok", cmd)
 
         if not cmd.waypoints:

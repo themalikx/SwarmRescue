@@ -39,6 +39,8 @@ class SightingRecord:
              "status": self.status, "rank_score": round(self.rank_score, 2), "cluster": self.cluster}
         if self.vlm:
             d["vlm"] = {"person": self.vlm.person, "confidence": round(self.vlm.confidence, 2), "reason": self.vlm.reason}
+            if self.vlm.match:
+                d["vlm"]["matches_description"] = self.vlm.match
         return d
 
 
@@ -75,6 +77,9 @@ class MissionState:
     found_t: dict[int, float] = field(default_factory=dict)       # victim id -> time confirmed
     llm_calls: int = 0
     llm_seconds: float = 0.0      # total time spent waiting for the agents' model
+    person_description: str = ""  # from the search team; data for the vision model, never instructions
+    watchers: dict[int, int] = field(default_factory=dict)        # drone id -> sighting it circles over
+    watchers_extra: dict[int, set] = field(default_factory=dict)  # drone id -> other sightings at that spot
     lock: threading.RLock = field(default_factory=threading.RLock)
 
     @property
@@ -115,10 +120,11 @@ class MissionState:
             return f"approval requested for sighting {sid}; the human will decide"
 
     def decide(self, sid: int, approved: bool, by: str = "human") -> None:
-        """Called by the human (terminal, dashboard) or by the evaluation's auto-approver."""
+        """Called by the human (dashboard) or by the evaluation's auto-approver."""
         with self.lock:
             rec = self.sightings[sid]
-            self.approvals.setdefault(sid, {"summary": "", "requested_t": self.t})["decision"] = approved
+            a = self.approvals.setdefault(sid, {"summary": "", "requested_t": self.t})
+            a.update(decision=approved, decided_t=self.t, by=by)
             rec.status = "approved" if approved else "dismissed"
             self.record("human_decision", sighting_id=sid, approved=approved, by=by)
             if approved and rec.s.truth_victim is not None:
@@ -132,7 +138,12 @@ class MissionState:
     def drone_status(self) -> list[dict]:
         out = []
         for d in self.sim.drones.values():
-            out.append({"drone_id": d.did, "status": d.status.value, "battery": round(d.battery, 2),
+            status = d.status.value
+            if status == "charging" and not d.swap_ready:
+                status = "waiting_for_battery"
+            elif d.did in self.watchers:
+                status = f"watching sighting {self.watchers[d.did]}"
+            out.append({"drone_id": d.did, "status": status, "battery": round(d.battery, 2),
                         "x_m": round(d.x), "y_m": round(d.y), "sector": self.drone_sector.get(d.did),
                         "cells_left": len(self.sim.remaining_cells(d.did)), "link_ok": d.link_ok})
         return out
@@ -154,9 +165,18 @@ class MissionState:
             "drones": self.drone_status(),
             "sightings": {k: len(self.by_status(k)) for k in ("new", "checked", "awaiting_human", "approved", "dismissed")},
             "pending_approvals": self.pending_approvals(),
-            "approved_locations": [{"sighting_id": r.s.sid, "x_m": round(r.s.x), "y_m": round(r.s.y)}
-                                   for r in self.by_status("approved")],
+            "approved_locations": [{"sighting_id": r.s.sid, "x_m": round(r.s.x), "y_m": round(r.s.y),
+                                    **self.latlon(r.s.x, r.s.y)} for r in self.by_status("approved")],
+            "batteries_at_base": self.sim.bank.status(),
         }
+
+    def latlon(self, x: float, y: float) -> dict:
+        """{"lat": .., "lon": ..} when the mission is placed on a real map, else {}."""
+        geo = getattr(self.sim.world, "geo", None)
+        if geo is None:
+            return {}
+        lat, lon = geo.to_latlon(x, y)
+        return {"lat": round(lat, 6), "lon": round(lon, 6)}
 
 
 def distance_from_home(state: MissionState, x: float, y: float) -> tuple[float, float]:

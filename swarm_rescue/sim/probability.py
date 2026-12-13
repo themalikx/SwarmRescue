@@ -19,7 +19,8 @@ def probability_map(world: World, typical_distance_cells: float = 7.0) -> np.nda
     d = np.hypot(rr - r0, cc - c0)
     # ring-shaped distance prior: lost people rarely stay put, rarely go very far
     prior = np.exp(-((d - typical_distance_cells * 0.6) ** 2) / (2 * typical_distance_cells ** 2))
-    low = (world.elevation.max() - world.elevation) / np.ptp(world.elevation)
+    low = (world.elevation.max() - world.elevation) / max(float(np.ptp(world.elevation)), 1e-6)
     p = prior * (1 + 0.8 * world.trails + 0.6 * world.streams + 0.4 * low)
     p = smooth(p, passes=2)
+    p = p * ~world.water + 1e-12          # nobody to find in a lake
     return p / p.sum()

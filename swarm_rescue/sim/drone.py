@@ -28,6 +28,7 @@ class Drone:
     battery: float = 1.0                 # fraction 0..1
     battery_seconds: float = 1200.0      # full battery flight time
     swap_seconds: float = 120.0          # time to swap a battery at home
+    swap_ready: bool = True              # a charged battery is at hand (else wait on the pad)
     status: Status = Status.IDLE
     waypoints: deque = field(default_factory=deque)   # deque[(x, y)]
     hover_left: float = 0.0
@@ -45,6 +46,8 @@ class Drone:
         """Advance dt seconds. Returns the waypoints reached during this step."""
         reached: list[tuple[float, float]] = []
         if self.status == Status.CHARGING:
+            if not self.swap_ready:      # no charged battery at the base yet
+                return reached
             self.charge_left -= dt
             if self.charge_left <= 0:
                 self.battery, self.status = 1.0, Status.IDLE

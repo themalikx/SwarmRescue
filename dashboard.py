@@ -4,7 +4,12 @@
 
 The mission runs in the background. When the Commander asks for approval, the
 crop, the vision model's verdict and Approve / Dismiss buttons appear on the
-right. Nothing is sent to the lost person or the ground team until you approve.
+right. Several sightings can wait at once; the mission and the other drones keep
+going while they do. Nothing is sent to the lost person or the ground team until
+you approve.
+
+Search area: a synthetic forest, or a real place picked on an OpenStreetMap map
+(search by name, click the last-seen point and the base camp).
 """
 
 from __future__ import annotations
@@ -17,7 +22,7 @@ import pandas as pd
 import streamlit as st
 from PIL import Image
 
-from swarm_rescue.config import PROJECT_ROOT, load_settings
+from swarm_rescue.config import PROJECT_ROOT, MissionSettings, load_settings
 from swarm_rescue.ui.runner import MissionRunner
 
 st.set_page_config(page_title="SwarmRescue", layout="wide")
@@ -31,6 +36,12 @@ DETECTORS = {
 }
 DEFAULT_DATASET = "data/heridal/testImages"     # the fine-tuned model never saw these (trained on trainImages)
 REAL_MODELS_DOC = {"onnx": "scripts/train_yolo.py", "onnx-stock": "models/README.md"}
+AREA_MODES = ["Synthetic forest", "Real place (map)"]
+DEFAULT_CENTER = (65.0121, 25.4651)       # Oulu, Finland: where the map opens before a search
+DESCRIPTION_HELP = ("What the search team knows, e.g. 'red jacket, blue backpack, may be lying down'. "
+                    "From 60 m only clothing colour, posture and large objects are visible. The vision model "
+                    "says whether each person matches; a match ranks a sighting higher, a mismatch never "
+                    "hides it.")
 
 
 def available(label: str) -> bool:
@@ -62,26 +73,125 @@ def load_scene(folder: str):
     return DatasetScene(folder)
 
 
-def new_runner(seed: int, drones: int, victims: int, detector: str, images) -> MissionRunner:
+@st.cache_resource(show_spinner="Loading map data for the area (OpenStreetMap, elevation) ...")
+def load_area(last_seen: tuple, base: tuple | None, name: str, real_terrain: bool):
+    from swarm_rescue.geo.area import build_area
+    m = MissionSettings()
+    return build_area(last_seen, base, size=m.grid_size, cell_m=m.cell_size_m, name=name, real_terrain=real_terrain)
+
+
+@st.cache_data(show_spinner="Searching ...", ttl=3600)
+def find_place(query: str) -> list[dict]:
+    from swarm_rescue.geo.search import search_place
+    return search_place(query)
+
+
+def new_runner(seed: int, drones: int, victims: int, detector: str, images, description: str = "",
+               batteries: tuple[int, int, float] | None = None, area=None) -> MissionRunner:
     s = load_settings()
     s.mission.seed, s.mission.n_drones, s.mission.n_victims = seed, drones, victims
     s.mission.max_steps = 1440
+    s.mission.person_description = description
+    if batteries:
+        s.mission.spare_batteries, s.mission.chargers, s.mission.charge_minutes = batteries
     old = st.session_state.get("runner")
     if old:
         old.stop()
     r = MissionRunner(s, run_dir=Path("runs") / f"dashboard-{time.strftime('%Y%m%d-%H%M%S')}",
-                      detector=detector, images=images)
+                      detector=detector, images=images, area=area)
     st.session_state.runner = r
+    st.session_state.alerted = set()
     return r
+
+
+# ------------------------------------------------------------------ area picker (real place)
+def area_state() -> dict:
+    return st.session_state.setdefault("area", {"last_seen": None, "base": None, "name": "",
+                                                "center": DEFAULT_CENTER, "zoom": 12})
+
+
+def _use_result() -> None:
+    a, label = area_state(), st.session_state.get("place_choice")
+    hit = next((r for r in st.session_state.get("place_results", []) if r["name"] == label), None)
+    if hit:
+        a.update(last_seen=(hit["lat"], hit["lon"]), base=None, name=hit["name"].split(",")[0],
+                 center=(hit["lat"], hit["lon"]), zoom=14)
+
+
+def area_picker() -> None:
+    import folium
+    from streamlit_folium import st_folium
+
+    from swarm_rescue.geo.area import grid_frame
+    a = area_state()
+    q, b = st.columns([4, 1], vertical_alignment="bottom")
+    query = q.text_input("Search a place", key="place_query", placeholder="e.g. Oulanka National Park, Kuusamo")
+    if b.button("Search", width="stretch") and query.strip():
+        try:
+            st.session_state.place_results = find_place(query.strip())
+            if not st.session_state.place_results:
+                st.warning("No place found with that name.")
+        except Exception as e:  # noqa: BLE001
+            st.error(f"Place search failed ({type(e).__name__}). Check the internet connection.")
+    results = st.session_state.get("place_results", [])
+    if results:
+        st.selectbox("Pick a result (sets the last-seen point there)", [r["name"] for r in results],
+                     index=None, key="place_choice", on_change=_use_result)
+    mode = st.radio("A click on the map sets the", ["last-seen point", "base camp"], horizontal=True,
+                    key="click_mode")
+
+    fmap = folium.Map(location=a["center"], zoom_start=a["zoom"], tiles="OpenStreetMap", control_scale=True)
+    if a["last_seen"]:
+        m = MissionSettings()
+        frame, _ = grid_frame(*a["last_seen"], m.grid_size, m.cell_size_m)
+        s, w, n, e = frame.bbox(m.grid_size * m.cell_size_m)
+        folium.Rectangle([(s, w), (n, e)], color="#6a4ce2", weight=2, fill=False,
+                         tooltip="search area (1.5 km square)").add_to(fmap)
+        folium.Marker(a["last_seen"], tooltip="last seen", icon=folium.Icon(color="purple", icon="user")).add_to(fmap)
+        if a["base"]:
+            folium.Marker(a["base"], tooltip="base camp", icon=folium.Icon(color="black", icon="home")).add_to(fmap)
+        else:
+            corner = frame.to_latlon(0.5 * m.cell_size_m, (m.grid_size - 0.5) * m.cell_size_m)
+            folium.Marker(corner, tooltip="base camp (default corner)",
+                          icon=folium.Icon(color="gray", icon="home")).add_to(fmap)
+    out = st_folium(fmap, height=440, use_container_width=True, key="area_map", returned_objects=["last_clicked"])
+    click = (out or {}).get("last_clicked")
+    if click and click != st.session_state.get("last_click_used"):
+        st.session_state.last_click_used = click
+        point = (round(click["lat"], 6), round(click["lng"], 6))
+        if mode == "base camp":
+            a["base"] = point
+        else:
+            a.update(last_seen=point, name="", center=point)
+        st.rerun()
+    st.checkbox("Use the real terrain from OpenStreetMap (forests, paths, streams, lakes) and real ground height",
+                value=True, key="real_terrain")
+    ls = f"{a['last_seen'][0]:.5f}, {a['last_seen'][1]:.5f}" if a["last_seen"] else "not set (click the map)"
+    base = f"{a['base'][0]:.5f}, {a['base'][1]:.5f}" if a["base"] else "south-west corner of the square"
+    st.caption(f"Last seen: **{ls}** · Base camp: **{base}** · The search square is centred on the last-seen "
+               "point. Map data (c) OpenStreetMap contributors; place search by Nominatim; heights by Open-Meteo.")
 
 
 # ------------------------------------------------------------------ sidebar
 with st.sidebar:
     st.title("SwarmRescue")
     st.caption(f"Model backend: **{load_settings().llm.backend}** (set LLM_BACKEND in .env)")
-    seed = st.number_input("Scenario seed", 0, 10_000, 7)
+    area_mode = st.radio("Search area", AREA_MODES, horizontal=True,
+                         help="Real place: pick it on the map above the mission view.")
+    seed = st.number_input("Scenario seed", 0, 10_000, 7,
+                           help="Fixes where the person really is (and, for the synthetic forest, the terrain).")
     drones = st.slider("Drones", 2, 6, 4)
     victims = st.slider("Lost people", 1, 3, 1)
+    description = st.text_area("Lost person description (optional)", max_chars=300, help=DESCRIPTION_HELP,
+                               placeholder="e.g. red jacket, blue backpack, may be lying down")
+    with st.expander("Batteries at the base"):
+        defaults = MissionSettings()
+        unlimited = st.checkbox("Unlimited spare batteries", value=False)
+        spares = -1 if unlimited else st.slider("Charged spare batteries", 0, 24, defaults.spare_batteries)
+        chargers = st.slider("Chargers", 1, 8, defaults.chargers)
+        charge_min = st.slider("Charging time, empty to full (min)", 10, 90, int(defaults.charge_minutes))
+        st.caption("A landing drone swaps its battery for a charged spare (2 min). With none ready, it waits "
+                   "on the pad until a charger finishes one.")
 
     labels = list(DETECTORS)
     first_ok = next((i for i, lab in enumerate(labels) if available(lab)), len(labels) - 1)
@@ -109,19 +219,32 @@ with st.sidebar:
             images = str(path)
     if detector != "simulated" and images is None and not problems:
         st.caption("Tip: the real detector finds little on drawn images; use real photos with it.")
+    real_place = area_mode == AREA_MODES[1]
+    if real_place and not area_state()["last_seen"]:
+        problems.append("Pick the last-seen point on the map (search a place or click the map).")
     for p in problems:
         st.error(p)
 
-    start = st.button("New mission", type="primary", use_container_width=True, disabled=bool(problems))
-    if (start or "runner" not in st.session_state) and not problems:
+    start = st.button("New mission", type="primary", width="stretch", disabled=bool(problems))
+    batteries = (spares, chargers, float(charge_min))
+    if start and not problems:
         scene = load_scene(images) if images else None
-        new_runner(int(seed), drones, victims, detector, scene)
+        area = None
+        if real_place:
+            a = area_state()
+            area = load_area(tuple(a["last_seen"]), tuple(a["base"]) if a["base"] else None, a["name"],
+                             bool(st.session_state.get("real_terrain", True)))
+        new_runner(int(seed), drones, victims, detector, scene, description, batteries, area)
     elif "runner" not in st.session_state:
         kind, data = default_setup()
-        new_runner(int(seed), drones, victims, kind, load_scene(data) if data else None)
+        new_runner(int(seed), drones, victims, kind, load_scene(data) if data else None, description, batteries)
     runner: MissionRunner = st.session_state.runner
-    st.caption(f"This mission: **{runner.detector}** detector, **{runner.images_name}** images. "
+    where = f"**{runner.area.name}**" if runner.area else "a **synthetic** forest"
+    st.caption(f"This mission: {where}, **{runner.detector}** detector, **{runner.images_name}** images. "
                "Changes apply when you click New mission.")
+    if runner.area:
+        for note in runner.area.notes:
+            st.warning(note)
 
     runner.paused = not st.toggle("Run mission", value=not runner.paused, key=f"run-{id(runner)}")
     runner.speed = st.select_slider("Speed (steps per second, at most)", [0.5, 1, 2, 4, 8], value=2)
@@ -130,6 +253,12 @@ with st.sidebar:
         runner.show_truth = truth
         runner.refresh()
     st.caption("Each step is 30 s of mission time. The Commander is called only when something happens.")
+
+
+if area_mode == AREA_MODES[1]:
+    runner_area = st.session_state.runner.area
+    with st.expander("Mission area: pick the place on the map", expanded=runner_area is None):
+        area_picker()
 
 
 @st.fragment(run_every=1.0)
@@ -161,32 +290,59 @@ def live() -> None:
     g[3].metric("Last step took", fmt_ms(1000 * snap["step_s"]),
                 help="Real time for one 30-second mission step (all drones, detector and model calls).")
 
+    bank = snap["bank"]
+    if bank["charged"] != "unlimited":
+        waiting = sum(1 for d in snap["drones"] if d["status"] == "waiting_for_battery")
+        nxt = f", next ready in {bank['next_ready_min']} min" if bank.get("next_ready_min") is not None else ""
+        st.caption(f"🔋 Batteries at base: **{bank['charged']} charged**, {bank['charging']} charging, "
+                   f"{bank['queued']} waiting for a charger{nxt} · {bank['swaps']} swaps so far"
+                   + (f" · **{waiting} drone(s) waiting for a battery**" if waiting else ""))
+
+    pending = [p for p in snap["pending"] if p["sid"] not in runner.decided]
+    alerted = st.session_state.setdefault("alerted", set())
+    for p in pending:
+        if p["sid"] not in alerted:
+            alerted.add(p["sid"])
+            st.toast(f"Sighting {p['sid']} needs your decision (score {p['rank']:.2f})", icon="🚨")
+
     left, right = st.columns([3, 2])
     with left:
-        st.image(snap["map_png"], use_container_width=True)
+        st.image(snap["map_png"], width="stretch")
     with right:
-        st.subheader("Approval needed")
-        pending = [p for p in snap["pending"] if p["sid"] not in runner.decided]
+        st.subheader(f"Approval needed ({len(pending)})" if pending else "Approval needed")
         if not pending:
-            st.info("No sighting is waiting for you.")
+            st.info("No sighting is waiting for you. The drones keep searching.")
+        elif len(pending) > 1:
+            st.caption("Most convincing first. The mission keeps running while you decide.")
         for p in pending:
             sid = p["sid"]
             with st.container(border=True):
                 a, b = st.columns([1, 2], gap="medium")
-                a.image(Image.open(io.BytesIO(p["crop"])), caption=f"sighting {sid}", use_container_width=True)
+                a.image(Image.open(io.BytesIO(p["crop"])), caption=f"sighting {sid}", width="stretch")
                 b.markdown(f"**{p['summary']}**")
                 if p["vlm"]:
                     person, conf, reason = p["vlm"]
                     b.caption(f"Vision model: person={person}, confidence {conf:.2f} - {reason}")
-                b.caption(f"Onboard score {p['score']:.2f}, drone {p['drone']}, "
-                          f"position x={p['x']:.0f} m, y={p['y']:.0f} m")
+                if p["match"]:
+                    b.caption(f"Matches the description: **{p['match']}**")
+                where = (f"lat {p['latlon']['lat']:.5f}, lon {p['latlon']['lon']:.5f}" if p["latlon"]
+                         else f"x={p['x']:.0f} m, y={p['y']:.0f} m")
+                b.caption(f"Rank {p['rank']:.2f} · onboard score {p['score']:.2f} · found by drone {p['drone']} · {where}")
+                waited = snap["t_min"] - p["requested_t"] / 60
+                watch = (f"drone {p['watcher']} is circling over it" if p["watcher"] is not None
+                         else "no drone free to circle over it")
+                b.caption(f"⏱ waiting {waited:.1f} min (mission time) · {watch}")
                 y, n = b.columns(2)
-                if y.button("Approve", key=f"y{sid}", type="primary", use_container_width=True):
+                if y.button("Approve", key=f"y{sid}", type="primary", width="stretch"):
                     runner.decide(sid, True)
                     st.rerun(scope="fragment")
-                if n.button("Dismiss", key=f"n{sid}", use_container_width=True):
+                if n.button("Dismiss", key=f"n{sid}", width="stretch"):
                     runner.decide(sid, False)
                     st.rerun(scope="fragment")
+
+        if snap["decided"]:
+            with st.expander(f"Your decisions ({len(snap['decided'])})"):
+                st.dataframe(pd.DataFrame(snap["decided"]), hide_index=True, width="stretch")
 
         st.subheader("Messages sent")
         if snap["messages"]:
@@ -200,10 +356,10 @@ def live() -> None:
         if snap["ranked"]:
             df = pd.DataFrame(snap["ranked"])[["sighting_id", "status", "rank_score", "onboard_score",
                                                "drone_id", "x_m", "y_m"]]
-            st.dataframe(df, hide_index=True, use_container_width=True, height=260)
+            st.dataframe(df, hide_index=True, width="stretch", height=260)
         st.caption("Low-ranked sightings are never deleted; they stay here for review.")
     with tabs[1]:
-        st.dataframe(pd.DataFrame(snap["drones"]), hide_index=True, use_container_width=True)
+        st.dataframe(pd.DataFrame(snap["drones"]), hide_index=True, width="stretch")
     with tabs[2]:
         for e in reversed(snap["transcript"]):
             ev = {k: v for k, v in e["event"].items() if k != "t_minutes"}
@@ -211,7 +367,7 @@ def live() -> None:
     with tabs[3]:
         st.write(f"{snap['gate_checked']} commands checked, {len(snap['gate_rejected'])} rejected")
         if snap["gate_rejected"]:
-            st.dataframe(pd.DataFrame(snap["gate_rejected"]), hide_index=True, use_container_width=True)
+            st.dataframe(pd.DataFrame(snap["gate_rejected"]), hide_index=True, width="stretch")
 
 
 live()

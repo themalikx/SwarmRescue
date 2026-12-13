@@ -1,10 +1,13 @@
-"""Run one SwarmRescue mission from the command line.
+"""Run one SwarmRescue mission without a human, for tests and evaluation.
+
+Approvals are made by the evaluation stand-in for a perfect human (it knows the
+ground truth). To approve sightings yourself, use the dashboard:
+    streamlit run dashboard.py
 
 Examples:
-    python main.py                                  # offline (mock models), auto approval
-    python main.py --approve terminal               # you approve each sighting with y/n
+    python main.py                                  # offline (mock models)
     python main.py --drones 3 --seed 12 --mode stream
-    streamlit run dashboard.py                      # web dashboard with an Approve button
+    python main.py --description "red jacket, may be lying down"
 """
 
 from __future__ import annotations
@@ -18,7 +21,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from swarm_rescue.config import load_settings
-from swarm_rescue.mission.approval import AutoApprover, TerminalApprover
+from swarm_rescue.mission.approval import AutoApprover
 from swarm_rescue.mission.orchestrator import Mission
 
 
@@ -28,8 +31,9 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--victims", type=int, default=1)
     p.add_argument("--seed", type=int, default=7)
     p.add_argument("--minutes", type=float, default=120, help="simulated time limit")
-    p.add_argument("--approve", choices=["auto", "terminal"], default="auto",
-                   help="auto = evaluation stand-in for a perfect human; terminal = ask you y/n")
+    p.add_argument("--description", default="", help="what is known about the lost person (free text)")
+    p.add_argument("--spare-batteries", type=int, default=None,
+                   help="charged spare batteries at the base (-1 = unlimited; default from settings)")
     p.add_argument("--mode", choices=["onboard", "stream"], default="onboard")
     p.add_argument("--detector", choices=["simulated", "onnx", "onnx-stock", "yolo"], default="simulated",
                    help="onnx: YOLO11n fine-tuned on HERIDAL (stock if not trained yet); onnx-stock: stock "
@@ -47,9 +51,11 @@ async def main() -> None:
     m = settings.mission
     m.n_drones, m.n_victims, m.seed = a.drones, a.victims, a.seed
     m.max_steps = int(a.minutes * 60 / 5)
+    m.person_description = a.description
+    if a.spare_batteries is not None:
+        m.spare_batteries = a.spare_batteries
     run_dir = a.run_dir or Path("runs") / time.strftime("%Y%m%d-%H%M%S")
-    approver = TerminalApprover() if a.approve == "terminal" else AutoApprover()
-    mission = Mission(settings, approver=approver, mode=a.mode, detector=a.detector, run_dir=run_dir, images=a.images)
+    mission = Mission(settings, approver=AutoApprover(), mode=a.mode, detector=a.detector, run_dir=run_dir, images=a.images)
 
     print(f"SwarmRescue | backend={settings.llm.backend} drones={a.drones} seed={a.seed} mode={a.mode} "
           f"detector={a.detector} images={a.images or 'synthetic'} | log: {run_dir}")

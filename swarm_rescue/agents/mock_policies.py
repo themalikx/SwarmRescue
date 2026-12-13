@@ -22,6 +22,12 @@ def _obj(x):
     return x if x is not None else {}
 
 
+def _match_note(r: dict) -> str:
+    m = r.get("vlm", {}).get("matches_description")
+    return {"yes": "; matches the description", "no": "; does not match the description",
+            "unclear": "; match with the description unclear"}.get(m, "")
+
+
 def commander(turn: Turn):
     ev = turn.task_json()
     calls = []
@@ -54,7 +60,8 @@ def commander(turn: Turn):
                 return [("request_human_approval",
                          {"sighting_id": r["sighting_id"],
                           "summary": f"Possible person at x={r['x_m']} m, y={r['y_m']} m "
-                                     f"(score {r['rank_score']}): {r['vlm']['reason']}"}) for r in strong]
+                                     f"(score {r['rank_score']}): {r['vlm']['reason']}"
+                                     + _match_note(r)}) for r in strong]
     return "Done: " + ", ".join(sorted(asked))
 
 
