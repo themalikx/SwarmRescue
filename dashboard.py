@@ -79,12 +79,13 @@ def find_place(query: str) -> list[dict]:
 
 def new_runner(seed: int, drones: int, victims: int, detector: str, images, description: str = "",
                batteries: tuple[int, int, float] | None = None, area=None, live: bool = True,
-               watch_wait: bool = False) -> MissionRunner:
+               watch_wait: bool = False, end_on_approve: bool = True) -> MissionRunner:
     s = load_settings()
     s.mission.seed, s.mission.n_drones, s.mission.n_victims = seed, drones, victims
     s.mission.max_steps = 1440
     s.mission.person_description = description
     s.mission.watch_while_waiting = watch_wait
+    s.mission.end_on_approval = end_on_approve
     if batteries:
         s.mission.spare_batteries, s.mission.chargers, s.mission.charge_minutes = batteries
     old = st.session_state.get("runner")
@@ -179,6 +180,11 @@ with st.sidebar:
         help="On: the drones keep flying while the vision model and the agents work, so a slow "
              "model costs mission time, like in real life (use a low speed for realistic timing). "
              "Off: the mission clock waits for the models.")
+    end_on_approve = st.toggle(
+        "End the search when I approve", value=True,
+        help="On: approving a sighting (one per lost person) sends the rescuers and ends the search; "
+             "the result then shows whether it really was the person. Off: the drones keep searching "
+             "until the real person is approved, the time runs out or the area is searched twice.")
     watch_wait = st.toggle(
         "Circle over sightings while I decide", value=False,
         help="Off (default): every drone keeps searching while you decide, and one flies to the spot "
@@ -236,7 +242,7 @@ with st.sidebar:
             st.error("Could not load the map data for this place: " + "; ".join(area.notes) + ".")
         else:
             new_runner(int(seed), drones, victims, detector, load_scene(images) if images else None,
-                       description, batteries, area, live, watch_wait)
+                       description, batteries, area, live, watch_wait, end_on_approve)
     runner: MissionRunner | None = st.session_state.get("runner")
     if runner is not None:
         st.caption(f"This mission: **{runner.area.name}**, **{runner.detector}** detector, "
@@ -325,6 +331,8 @@ def status_banner(snap: dict) -> None:
     if sm:
         found = (f"found at {min(sm['found_t_min'].values()):.1f} min" if sm["found"] and sm["found_t_min"]
                  else "not found")
+        if sm["approved"] and not sm["found"]:
+            found += " (the approved sighting was a false alarm)"
         text = (f"**Mission ended: {sm['reason']}.** Person {found} · {sm['t_min']:.1f} min · "
                 f"{sm['coverage']:.0%} of the area searched · {sm['sightings']} sightings · "
                 f"{sm['approved']} approved ({sm['false_approvals']} false alarm(s)) · "

@@ -59,6 +59,10 @@ and the Commander transcript.
   The sidebar option "Circle over sightings while I decide" brings back the old behaviour.
 * **Look again.** A drone flies to a waiting sighting, takes a new photo (each visit gives a
   different picture), shows it on the card, and goes back to searching.
+* **End the search when I approve** (sidebar, on by default). Approving a sighting (one per
+  lost person) sends the rescuers and ends the search once the messages are sent; the result
+  then says whether it really was the person or a false alarm. Off: the search goes on until
+  the real person is approved, the time runs out or the area is searched twice.
 * **End mission.** Ends the search at any time: all drones fly home. A banner then says why
   the mission ended (person found, time limit, area searched twice, or ended by you) with
   the results. While it runs, the banner shows what is going on and how many sightings wait.

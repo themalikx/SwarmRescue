@@ -10,8 +10,9 @@ from swarm_rescue.mission.relook import request_relook
 from swarm_rescue.mission.watch import watcher_of
 
 
-def _until_pending(seed=2, max_ticks=200):
-    m = Mission(Settings(mission=MissionSettings(seed=seed, max_steps=1440)), approver=DashboardApprover())
+def _until_pending(seed=2, max_ticks=200, **settings):
+    m = Mission(Settings(mission=MissionSettings(seed=seed, max_steps=1440, **settings)),
+                approver=DashboardApprover())
 
     async def go():
         await m.start()
@@ -68,3 +69,27 @@ def test_the_human_can_end_the_mission():
     assert all(d.status.value in ("returning", "charging", "landed") or (d.x, d.y) == tuple(d.home)
                for d in m.sim.drones.values())
     assert any(r["kind"] == "mission_ended" for r in m.state.log.rows)
+
+
+def test_approving_ends_the_search_when_asked_after_the_messages_are_sent():
+    m = _until_pending(end_on_approval=True)
+    sid = m.state.pending_approvals()[0]
+    assert not m.done
+    m.state.decide(sid, True)
+    assert not m.done                      # the approval has not reached the agents yet
+    _ticks(m, 1)
+    assert m.done and m.end_reason.startswith(f"you approved sighting #{sid}")
+    kinds = [r["kind"] for r in m.state.log.rows]
+    assert "broadcast" in kinds and "notify_team" in kinds
+    r = m.result()
+    assert r.found_all == (m.state.sightings[sid].s.truth_victim is not None)   # scored afterwards
+
+
+def test_without_the_option_a_false_alarm_does_not_end_the_search():
+    m = _until_pending(end_on_approval=False)
+    false = [s for s in m.state.pending_approvals() if m.state.sightings[s].s.truth_victim is None]
+    if not false:
+        return                             # this seed's first request was the real person
+    m.state.decide(false[0], True)
+    _ticks(m, 2)
+    assert not m.done

@@ -42,6 +42,8 @@ class MissionSettings:
     max_watchers: int = 2          # drones that may circle over a spot at the same time
     watch_while_waiting: bool = False  # True: a drone circles over a sighting while the human decides;
                                        # False: all drones keep searching, one flies there on approval
+    end_on_approval: bool = False      # end the search once the human has approved as many sightings as
+                                       # there are lost people (after the messages are sent)
     person_description: str = ""   # what the search team knows about the person (free text)
     seed: int = 7
 

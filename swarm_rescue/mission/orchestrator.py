@@ -176,9 +176,20 @@ class Mission:
 
     def close(self) -> None:
         """Stop the agents' thread (live mode)."""
-        if self._agent_loop is not None:
-            self._agent_loop.call_soon_threadsafe(self._agent_loop.stop)
-            self._agent_loop = None
+        loop, self._agent_loop = self._agent_loop, None
+        if loop is None:
+            return
+
+        async def cancel_all() -> None:      # finish unfinished agent work cleanly, then stop
+            tasks = [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]
+            for t in tasks:
+                t.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+        try:
+            asyncio.run_coroutine_threadsafe(cancel_all(), loop).result(timeout=5)
+        except Exception:  # noqa: BLE001 - closing anyway
+            pass
+        loop.call_soon_threadsafe(loop.stop)
 
     async def _run_thinking(self, coro) -> None:
         try:
@@ -269,16 +280,26 @@ class Mission:
     def _worth_asking(event: dict) -> bool:
         return len(event) > 1 and set(event) != {"t_minutes", "n_drones"}
 
-    def end(self, by: str = "the human") -> None:
-        """Stop the mission now: every flying drone returns to base, nothing more is sent."""
+    def end(self, by: str = "the human", keep_markers: bool = False) -> None:
+        """Stop the mission now: every flying drone returns to base, nothing more is sent.
+        keep_markers: drones circling over an approved spot stay there for the rescuers."""
         if self.ended_by is not None:
             return
         with self.state.lock:
             self.ended_by = by
             for d in self.sim.drones.values():
+                if keep_markers and d.did in self.state.watchers:
+                    continue
                 if d.status.value in ("flying", "hovering", "idle") and (d.x, d.y) != tuple(d.home):
                     self.sim.api.return_home(d.did)
             self.state.record("mission_ended", by=by)
+
+    def _approvals_complete(self) -> bool:
+        """End-on-approval: the human approved as many sightings as there are lost people,
+        and every approval has reached the agents (so the messages were sent)."""
+        if not self.settings.mission.end_on_approval:
+            return False
+        return len(self.state.by_status("approved")) >= len(self.sim.world.victims)
 
     @property
     def end_reason(self) -> str | None:
@@ -287,6 +308,9 @@ class Mission:
             return None
         if self.ended_by is not None:
             return f"ended by {self.ended_by}"
+        if self._approvals_complete():
+            ids = ", ".join(f"#{r.s.sid}" for r in self.state.by_status("approved"))
+            return f"you approved sighting {ids}; the rescuers take over"
         w = self.sim.world
         if all(v.found for v in w.victims):
             return "the lost person was found and approved"
@@ -308,6 +332,8 @@ class Mission:
             return False
         if self._queued and self._queued.get("approved"):
             return False
+        if self._approvals_complete():
+            return True
         return self._finished()
 
     def _finished(self) -> bool:
