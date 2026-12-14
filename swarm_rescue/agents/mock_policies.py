@@ -40,7 +40,7 @@ def commander(turn: Turn):
             n = ev.get("n_drones", 4)
             calls.append(("dispatcher", {"task": json.dumps({"second_pass": True, "n_drones": n})}))
         if ev.get("new_sightings"):
-            calls.append(("vision_analyst", {"task": json.dumps({"check": ev["new_sightings"]})}))
+            calls.append(("vision_analyst", {"task": json.dumps({"rank": ev["new_sightings"]})}))
         replan = [] if ev.get("area_searched") else sorted(set(ev.get("idle_drones", [])))
         if replan:
             calls.append(("dispatcher", {"task": json.dumps({"replan": replan})}))
@@ -88,12 +88,7 @@ def dispatcher(turn: Turn):
 
 
 def vision(turn: Turn):
-    if not turn.called("list_new_sightings"):
-        return [("list_new_sightings", {})]
-    if not turn.called("verify_with_vlm"):
-        new = _obj(turn.called("list_new_sightings")[0])
-        if new:
-            return [("verify_with_vlm", {"sighting_id": r["sighting_id"]}) for r in new]
+    # sightings arrive already checked by the vision model (in code), so only rank them
     if not turn.called("rank_sightings"):
         return [("rank_sightings", {})]
     r = turn.called("rank_sightings")[0]

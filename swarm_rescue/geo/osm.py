@@ -10,6 +10,7 @@ probability map and the behaviour model work unchanged. Downloads are cached.
 from __future__ import annotations
 
 import json
+import time
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -21,7 +22,13 @@ from . import net
 from .frame import GeoFrame
 
 OVERPASS = "https://overpass-api.de/api/interpreter"
-OVERPASS_MIRRORS = [OVERPASS, "https://overpass.private.coffee/api/interpreter"]   # busy servers say 429/504
+OVERPASS_MIRRORS = [OVERPASS, "https://overpass.private.coffee/api/interpreter",
+                    "https://overpass.kumi.systems/api/interpreter"]
+# The main server answers 429/502/504 when it is busy and asks clients to wait and retry with
+# growing pauses. Seconds to wait before each new try of the main server. Kept short: if the
+# server stays busy, the terrain is read from the map picture instead (see geo.picture).
+OVERPASS_RETRY_WAITS = (4,)
+OVERPASS_BUDGET_S = 20.0   # give up on the map-data servers after this long (a normal answer takes 1-5 s)
 ELEVATION = "https://api.open-meteo.com/v1/elevation"
 TRAIL_HIGHWAYS = "path|track|footway|bridleway|cycleway|unclassified|service|residential|tertiary|secondary"
 STREAMS = "stream|river|ditch|drain|brook|canal"
@@ -56,19 +63,42 @@ def overpass_query(bbox: tuple[float, float, float, float]) -> str:
 out geom;"""
 
 
+class OverpassError(RuntimeError):
+    """The map-data server answered, but not with map data."""
+
+
 def fetch_osm(bbox) -> dict:
     q = overpass_query(bbox)
 
+    deadline = time.monotonic() + OVERPASS_BUDGET_S
+
+    def one(url: str) -> bytes:
+        left = deadline - time.monotonic()
+        if left < 2:
+            raise TimeoutError(f"no answer from the map-data servers within {OVERPASS_BUDGET_S:.0f} s")
+        body = net.get(url, data={"data": q}, timeout=min(15.0, left), min_gap_s=2.0).content
+        try:
+            data = json.loads(body)              # an error page is HTML, even with status 200
+        except json.JSONDecodeError:
+            raise OverpassError("the server sent an error page instead of map data") from None
+        if "elements" not in data or "runtime error" in str(data.get("remark", "")):
+            raise OverpassError(f"overpass error: {data.get('remark', 'no elements')}")
+        return body
+
     def fetch() -> bytes:
         last: Exception | None = None
-        for url in OVERPASS_MIRRORS + OVERPASS_MIRRORS[:1]:     # each server, then the main one again
+        for url in OVERPASS_MIRRORS:             # every server once ...
             try:
-                body = net.get(url, data={"data": q}, timeout=90, min_gap_s=2.0).content
-                data = json.loads(body)          # an error page is HTML, even with status 200
-                if "elements" not in data or "runtime error" in str(data.get("remark", "")):
-                    raise ValueError(f"overpass error: {data.get('remark', 'no elements')}")
-                return body
+                return one(url)
             except Exception as e:  # noqa: BLE001 - try the next server
+                last = e if url == OVERPASS or last is None else last   # report the main server's error
+        for wait in OVERPASS_RETRY_WAITS:        # ... then the main one again, with growing pauses
+            if time.monotonic() + wait + 2 > deadline:
+                break
+            time.sleep(wait)
+            try:
+                return one(OVERPASS)
+            except Exception as e:  # noqa: BLE001
                 last = e
         raise last
 
@@ -196,12 +226,17 @@ def rasterize(osm: dict, frame: GeoFrame, size: int, cell_m: float) -> dict[str,
 
 
 def build_terrain(frame: GeoFrame, size: int, cell_m: float, osm: dict | None = None,
-                  elevation: np.ndarray | None = None) -> Terrain:
-    """Download (unless given) and grid the real terrain. Elevation falls back to flat ground."""
-    notes = []
-    if osm is None:
-        osm = fetch_osm(frame.bbox(size * cell_m))
-    g = rasterize(osm, frame, size, cell_m)
+                  elevation: np.ndarray | None = None, grid: dict | None = None,
+                  notes: list[str] | None = None) -> Terrain:
+    """Grid the real terrain. The land cover comes from `grid` if given (e.g. read from the map
+    picture), else from OpenStreetMap map data (downloaded unless `osm` is given; raises if it
+    cannot be had). Elevation falls back to flat ground."""
+    notes = list(notes or [])
+    if grid is None:
+        if osm is None:
+            osm = fetch_osm(frame.bbox(size * cell_m))
+        grid = rasterize(osm, frame, size, cell_m)
+    g = grid
     if elevation is None:
         try:
             elevation = elevation_grid(frame, size, cell_m)
@@ -211,6 +246,6 @@ def build_terrain(frame: GeoFrame, size: int, cell_m: float, osm: dict | None = 
     water = g["water"]
     canopy = np.where(water, 0.0, np.clip(0.1 + 0.85 * g["forest"], 0, 1))
     if not g["forest"].any():
-        notes.append("OpenStreetMap has no forest mapped here; the area is treated as open ground")
+        notes.append("no forest mapped here; the area is treated as open ground")
     return Terrain(elevation=np.asarray(elevation, float), canopy=canopy, trails=g["trails"] & ~water,
                    streams=g["streams"], water=water, notes=notes)

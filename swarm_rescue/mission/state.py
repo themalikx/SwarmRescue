@@ -31,6 +31,7 @@ class SightingRecord:
     vlm: VLMVerdict | None = None
     rank_score: float = 0.0
     cluster: int = -1
+    vlm_attempts: int = 0        # times the vision model was asked (a failed call is retried)
 
     def public(self) -> dict:
         """What agents and the dashboard see (no ground truth)."""
@@ -102,7 +103,8 @@ class MissionState:
         return new
 
     def by_status(self, *statuses: str) -> list[SightingRecord]:
-        return [r for r in self.sightings.values() if r.status in statuses]
+        with self.lock:              # the agents may work on another thread (live mode)
+            return [r for r in self.sightings.values() if r.status in statuses]
 
     # ---------------------------------------------------------- approvals
     def request_approval(self, sid: int, summary: str) -> str:
@@ -132,7 +134,8 @@ class MissionState:
                 self.sim.world.victims[rec.s.truth_victim].found = True
 
     def pending_approvals(self) -> list[int]:
-        return [sid for sid, a in self.approvals.items() if a.get("decision") is None]
+        with self.lock:
+            return [sid for sid, a in self.approvals.items() if a.get("decision") is None]
 
     # ---------------------------------------------------------- status
     def drone_status(self) -> list[dict]:

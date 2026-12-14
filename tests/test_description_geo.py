@@ -126,5 +126,71 @@ def test_area_without_network_falls_back_with_a_note(monkeypatch):
     def offline(*a, **k):
         raise ConnectionError("offline")
     monkeypatch.setattr(osm, "fetch_osm", offline)
-    area = build_area((65.0, 25.5), with_basemap=False)
-    assert area.terrain is None and any("synthetic forest" in n for n in area.notes)
+    area = build_area((65.0, 25.5), with_basemap=False, elevation=np.zeros((30, 30)))
+    # no map data and no picture: the mission still starts, on a uniform medium forest
+    assert area.terrain is not None and area.terrain_source.startswith("uniform")
+    assert any("OpenStreetMap map data unavailable" in n and "same medium forest" in n for n in area.notes)
+    assert not area.terrain.water.any() and float(area.terrain.canopy.std()) == 0.0
+
+
+def _painted_map(size=30, px=30):
+    """A map picture in the standard OpenStreetMap colours: forest on the left half, a lake in the
+    top-right corner, grass elsewhere, and a footpath (salmon line) across row 20."""
+    from swarm_rescue.geo.picture import FOREST, OPEN
+    img = np.zeros((size * px, size * px, 3), np.uint8)
+    img[:] = OPEN[0]                                    # grass
+    img[:, : size * px // 2] = FOREST[0]                # forest, left half
+    img[: 5 * px, 25 * px:] = (170, 211, 223)           # lake, top-right 5 x 5 cells
+    img[20 * px + 14: 20 * px + 16, :] = (250, 128, 114)  # footpath, 2 px wide
+    return img
+
+
+def test_terrain_is_read_from_the_map_picture():
+    from swarm_rescue.geo.picture import terrain_from_picture
+    g = terrain_from_picture(_painted_map(), 30)
+    assert g["forest"][:, :15].mean() > 0.9 and g["forest"][:, 15:].mean() < 0.1
+    assert g["water"][:5, 25:].all() and g["water"].sum() == 25
+    assert g["trails"][20].all() and g["trails"].sum() == 30
+
+
+def test_busy_data_server_falls_back_to_the_map_picture(monkeypatch):
+    import swarm_rescue.geo.osm as osm
+    import swarm_rescue.geo.tiles as tiles
+
+    def busy(*a, **k):
+        raise ConnectionError("server busy")
+    monkeypatch.setattr(osm, "fetch_osm", busy)
+    monkeypatch.setattr(tiles, "basemap", lambda frame, extent_m: _painted_map())
+    area = build_area((60.3, 24.5), elevation=np.zeros((30, 30)))
+    assert area.terrain_source == "read from the map picture"
+    assert any("read from the map picture" in n for n in area.notes)
+    t = area.terrain
+    assert t.water.sum() == 25 and (t.canopy[t.water] == 0).all()
+    assert t.canopy[:, :15].mean() > 0.8 and t.trails[20].sum() >= 28
+
+
+def test_busy_map_server_is_retried_and_explained(monkeypatch):
+    import requests
+
+    import swarm_rescue.geo.osm as osm
+    from swarm_rescue.geo.area import _why
+
+    calls = []
+
+    def busy_then_ok(url, **k):
+        calls.append(url)
+        r = requests.Response()
+        if len(calls) <= 4:                  # every server fails once, the main one on its 1st retry
+            r.status_code = 502
+            raise requests.HTTPError(response=r)
+        r.status_code, r._content = 200, b'{"elements": []}'
+        return r
+    monkeypatch.setattr(osm.net, "get", busy_then_ok)
+    monkeypatch.setattr(osm.net, "cached_bytes", lambda kind, key, suffix, fetch: fetch())
+    monkeypatch.setattr(osm, "OVERPASS_RETRY_WAITS", (0, 0, 0))
+    assert osm.fetch_osm((60.30, 24.53, 60.31, 24.54)) == {"elements": []}
+    assert calls[-1] == osm.OVERPASS and len(calls) == 5
+
+    r = requests.Response()
+    r.status_code = 502
+    assert "busy" in _why(requests.HTTPError(response=r))

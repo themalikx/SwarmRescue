@@ -7,7 +7,10 @@ decision), which keeps model calls few and the drones' behaviour predictable.
 
 from __future__ import annotations
 
+import asyncio
 import json
+import threading
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -20,6 +23,7 @@ from ..vision.detector import make_detector
 from ..vision.onboard import make_onboard_sensor
 from .approval import AutoApprover
 from .state import MissionLog, MissionState
+from .vlm_check import check_new_sightings
 from .watch import maintain_watchers
 
 
@@ -73,6 +77,7 @@ class Mission:
         self.vlm = VLMChecker(settings.llm, seed=settings.mission.seed)
         self.team = build_team(self.state, settings.llm, self.vlm)
         self.approver = approver or AutoApprover()
+        self.images_dir = run_dir / "sightings" if run_dir else None   # checked images, for review
         self.step_s, self.steps_per_tick = step_s, steps_per_tick
         self.started = False
         self.transcript: list[dict] = []
@@ -81,6 +86,11 @@ class Mission:
         self._tick = 0
         self._pass_announced = 0
         self.idle_retry_ticks = 4                     # remind the Commander every 2 min while idle
+        self.phase = "flying"     # what the mission is doing now: flying | vision | agents (for the dashboard)
+        self._events: list = []                       # drone events since the last bookkeeping
+        self._thinking = None     # live mode: the agents' work (a Future on their own thread)
+        self._agent_loop: asyncio.AbstractEventLoop | None = None   # live mode: that thread's loop
+        self._queued: dict | None = None              # live mode: what happened while they worked
 
     async def _ask_commander(self, event: dict) -> None:
         text = "EVENT UPDATE " + json.dumps(event) + "\nDecide what to do next."
@@ -101,18 +111,122 @@ class Mission:
         await self._ask_commander(event)
         self.started = True
 
-    async def tick(self) -> None:
-        """Advance the simulation one tick and call the Commander if anything happened."""
+    # ------------------------------------------------------------------ one tick, step by step
+    async def tick(self, on_step=None) -> None:
+        """Advance the simulation one tick, then check new sightings and call the Commander if
+        anything happened. The mission clock waits for the models (repeatable; used by tests and
+        evaluation). on_step: optional callback after every small simulation step; it may return
+        seconds to wait (the dashboard uses it to redraw the map and pace the drones)."""
         if not self.started:
+            self.phase = "agents"
             await self.start()
-        events = []
+        self.phase = "flying"
         for _ in range(self.steps_per_tick):
-            self.sim.step(self.step_s)
-            events += self.sim.pop_events()
-        new = self.state.ingest(self.sim.radio.drain())
-        for e in events:
+            self._step()
+            wait = on_step() if on_step else None
+            if wait:
+                time.sleep(wait)
+        self._receive()
+        # Every new sighting goes to the vision model here, in code (not left to an agent's choice).
+        # Only checked sightings are passed on to the Commander; a failed check is retried next tick.
+        if self.state.by_status("new"):
+            self.phase = "vision"
+        new = await self._check_sightings()
+        event = self._bookkeeping()
+        if new:
+            event["new_sightings"] = new
+        if self._worth_asking(event):
+            self.phase = "agents"
+            await self._ask_commander(event)
+        self.phase = "flying"
+
+    # ------------------------------------------------------------------ live: fly while the AI thinks
+    async def live_tick(self, on_step=None) -> None:
+        """Like tick(), but the drones keep flying while the vision model and the agents work.
+        Their work runs on its own thread (so drawing the map or moving the drones never slows
+        it down); whatever happens meanwhile is collected and sent in the next update, as soon as
+        the agents are free. Slow models now cost mission time, like in real life.
+        on_step may return seconds to wait between steps (pacing). Shared data is guarded by
+        state.lock on both sides."""
+        if self._thinking is None and not self.started:
+            self._thinking = self._on_agent_thread(self.start())
+        for _ in range(self.steps_per_tick):
+            with self.state.lock:
+                self._step()
+            wait = on_step() if on_step else None
+            await asyncio.sleep(wait or 0)
+        with self.state.lock:
+            self._receive()
+            self._queued = _merge_events(self._queued, self._bookkeeping())
+        if self._thinking is not None and self._thinking.done():
+            task, self._thinking = self._thinking, None
+            task.result()                            # re-raise an error from the agents' work
+        if self._thinking is None and self.started:
+            event, self._queued = self._queued, None
+            self._thinking = self._on_agent_thread(self._think(event or {}))
+
+    def _on_agent_thread(self, coro):
+        """Run the agents' work on their own thread and event loop (started on first use)."""
+        if self._agent_loop is None:
+            self._agent_loop = asyncio.new_event_loop()
+            threading.Thread(target=self._agent_loop.run_forever, daemon=True, name="agents").start()
+        return asyncio.run_coroutine_threadsafe(self._run_thinking(coro), self._agent_loop)
+
+    def close(self) -> None:
+        """Stop the agents' thread (live mode)."""
+        if self._agent_loop is not None:
+            self._agent_loop.call_soon_threadsafe(self._agent_loop.stop)
+            self._agent_loop = None
+
+    async def _run_thinking(self, coro) -> None:
+        try:
+            await coro
+        finally:
+            self.phase = "flying"
+
+    async def _think(self, event: dict) -> None:
+        """The slow part of a live tick: vision checks, then the Commander."""
+        if self.state.by_status("new"):
+            self.phase = "vision"
+        new = await self._check_sightings()
+        if new:
+            event["new_sightings"] = new
+        if event.get("idle_drones"):                  # drop drones that got a job meanwhile
+            with self.state.lock:
+                idle = [d for d in event["idle_drones"] if self.sim.drones[d].status.value == "idle"
+                        and d not in self.state.watchers]
+            if idle:
+                event["idle_drones"] = idle
+            else:
+                event.pop("idle_drones")
+        event["t_minutes"] = round(self.sim.t / 60, 1)
+        if self._worth_asking(event):
+            self.phase = "agents"
+            await self._ask_commander(event)
+
+    # ------------------------------------------------------------------ shared parts
+    def _step(self) -> None:
+        self.sim.step(self.step_s)
+        self._events += self.sim.pop_events()
+
+    def _receive(self) -> None:
+        """Take in what the drones radioed during the steps."""
+        self.state.ingest(self.sim.radio.drain())
+        for e in self._events:
             self.state.record(f"drone_{e.kind}", drone_id=e.drone_id, detail=e.detail)
 
+    async def _check_sightings(self) -> list[int]:
+        new = await check_new_sightings(self.state, self.vlm, self.images_dir)
+        if new:
+            from ..agents.tools import rank_all      # local import avoids a cycle
+            with self.state.lock:
+                rank_all(self.state)
+        return new
+
+    def _bookkeeping(self) -> dict:
+        """Human decisions, watch drones, idle drones and passes: the event for the Commander
+        (without new sightings, which are added once the vision model has checked them)."""
+        events, self._events = self._events, []
         self.approver.poll(self.state)
         maintain_watchers(self.state)
         decided = [sid for sid, a in self.state.approvals.items()
@@ -130,9 +244,7 @@ class Mission:
                       if d not in self._idle_reported or self._tick - self._idle_reported[d] >= self.idle_retry_ticks)
         self._idle_reported.update({d: self._tick for d in idle})
         event: dict = {"t_minutes": round(self.sim.t / 60, 1)}
-        if new:
-            event["new_sightings"] = new
-        if idle and not self.done:
+        if idle and not self._finished():
             event["idle_drones"] = idle
         if approved:
             event["approved"] = approved
@@ -145,8 +257,11 @@ class Mission:
             self.state.record("area_searched", pass_no=self.sim.pass_no)
         if any(e.kind == "low_battery" for e in events):
             event["low_battery"] = sorted({e.drone_id for e in events if e.kind == "low_battery"})
-        if len(event) > 1 and set(event) != {"t_minutes", "n_drones"}:
-            await self._ask_commander(event)
+        return event
+
+    @staticmethod
+    def _worth_asking(event: dict) -> bool:
+        return len(event) > 1 and set(event) != {"t_minutes", "n_drones"}
 
     @property
     def done(self) -> bool:
@@ -155,6 +270,14 @@ class Mission:
         if any(a.get("decision") is not None and sid not in self._announced
                for sid, a in self.state.approvals.items()):
             return False
+        # live mode: not finished while the agents are still working or an approval waits for them
+        if self._thinking is not None and not self._thinking.done():
+            return False
+        if self._queued and self._queued.get("approved"):
+            return False
+        return self._finished()
+
+    def _finished(self) -> bool:
         w = self.sim.world
         if all(v.found for v in w.victims):
             return True
@@ -201,3 +324,14 @@ class Mission:
             "detector_frames": stats["frames"],
             "detector_avg_ms": round(1000 * stats["seconds"] / stats["frames"], 1) if stats["frames"] else 0.0,
         }
+
+
+def _merge_events(a: dict | None, b: dict) -> dict:
+    """Combine two Commander updates (live mode: things that happened while the agents worked)."""
+    if not a:
+        return b
+    out = {**a, **b}
+    for k in ("idle_drones", "approved", "low_battery"):
+        if k in a or k in b:
+            out[k] = sorted(set(a.get(k, [])) | set(b.get(k, [])))
+    return out

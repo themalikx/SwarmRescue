@@ -19,6 +19,7 @@ from ..sim.sectors import partition_area
 from ..sim.world import Cell
 from ..mission.description import match_bonus
 from ..mission.state import MissionState, distance_from_home
+from ..mission.vlm_check import check_sighting
 from ..mission.watch import start_watch, watcher_of
 
 
@@ -201,16 +202,12 @@ def vision_tools(state: MissionState, vlm: VLMChecker) -> list:
 
     @tool
     async def verify_with_vlm(sighting_id: int) -> str:
-        """Ask the vision-language model whether the crop of this sighting shows a person."""
+        """Ask the vision-language model about this sighting's crop. The mission already checks
+        every new sighting in code, so this is only needed if one is still unchecked."""
         rec = state.sightings.get(int(sighting_id))
         if rec is None:
             return _j({"error": f"no sighting {sighting_id}"})
-        if rec.vlm is None:
-            rec.vlm = await vlm.check(rec.s.crop_jpeg, rec.s.truth_victim, state.person_description)
-            if rec.status == "new":
-                rec.status = "checked"
-            state.record("vlm_check", sighting_id=rec.s.sid, person=rec.vlm.person,
-                         confidence=round(rec.vlm.confidence, 2), match=rec.vlm.match)
+        await check_sighting(state, vlm, rec)
         return _j(rec.public())
 
     @tool

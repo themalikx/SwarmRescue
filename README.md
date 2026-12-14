@@ -33,14 +33,18 @@ and the Commander transcript.
 
 ## Dashboard features
 
-* **Search area.** Choose a synthetic forest, or a **real place**. Search for a place by name
-  (Nominatim), click the map to set the last-seen point and the base camp. The 1.5 km
-  search square is centred on the last-seen point. With *real terrain* on, forests, paths,
-  streams and lakes come from OpenStreetMap (Overpass API) and ground height from Open-Meteo.
-  The live map is drawn on OpenStreetMap tiles, and the ground team gets latitude and longitude.
-  Downloads are cached in `data/map_cache/`. Without internet the mission falls back to the
-  synthetic forest and says so. The camera still shows HERIDAL photos or drawn images, not
-  imagery of that place.
+* **Search area: a real place.** Search for a place by name (Nominatim), then click the map
+  to set the last-seen point and the base camp. The 1.5 km search square is centred on the
+  last-seen point. Forests, paths, streams and lakes come from OpenStreetMap (Overpass API),
+  and ground height from Open-Meteo. The live map is drawn on OpenStreetMap tiles, and the
+  ground team gets latitude and longitude. Downloads are cached in `data/map_cache/`, and the
+  first visit to a place needs internet. The free Overpass server is often overloaded, so after
+  about 20 s the terrain is read from the colours of the map picture instead (`geo/picture.py`:
+  forest and lakes agree with the map data in 94-100% of squares, trails F1 0.77-0.94). With no
+  picture either, the area is treated as uniform medium forest. The dashboard says which source
+  was used. The camera still shows HERIDAL photos or drawn images, not
+  imagery of that place. (`main.py` and the experiments still use a generated forest, so they
+  run offline and stay reproducible.)
 * **Person description** (optional, free text). The vision model is also asked whether a
   person *matches* it (from 60 m only clothing colour, posture and large objects are visible).
   A match adds 0.10 to the rank score. A mismatch never lowers or hides a sighting. The

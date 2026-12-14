@@ -25,13 +25,17 @@ from .map_view import draw_map
 
 
 class MissionRunner:
-    def __init__(self, settings: Settings, run_dir=None, detector: str = "simulated", images=None, area=None):
+    def __init__(self, settings: Settings, run_dir=None, detector: str = "simulated", images=None, area=None,
+                 live: bool = True):
         self.mission = Mission(settings, approver=DashboardApprover(), run_dir=run_dir,
                                detector=detector, images=images, area=area)
         self.area = area
         self.detector = detector
         self.images_name = getattr(self.mission.sim.sensor, "scene_name", "synthetic")
         self.speed = 2.0               # steps per second (upper bound)
+        # drones keep flying while the AI thinks (False: the mission clock waits for the models).
+        # Fixed per mission: the model clients stay on one thread for the whole mission.
+        self.live = live
         self.paused = True
         self.show_truth = False
         self.error: str | None = None
@@ -41,6 +45,8 @@ class MissionRunner:
         self.decided: set[int] = set()   # sighting ids the human has clicked (shown at once)
         self._refresh = True
         self._stop = False
+        self._last_snapshot = 0.0
+        self.min_redraw_s = 0.4        # redraw the map at most this often while the drones move
         self._thread = threading.Thread(target=self._loop, daemon=True)
         self._thread.start()
 
@@ -68,21 +74,45 @@ class MissionRunner:
                     self._refresh = True
                 stepped = False
                 if not self.paused and not self.mission.done:
-                    loop.run_until_complete(self.mission.tick())
+                    run = self.mission.live_tick if self.live else self.mission.tick
+                    loop.run_until_complete(run(on_step=self._paced(t0)))
                     self.step_seconds = time.perf_counter() - t0
                     stepped = True
                 if stepped or self._refresh:
                     self._refresh = False
                     self.snapshot = self._build_snapshot()
                 wait = (1.0 / max(self.speed, 0.1)) - (time.perf_counter() - t0) if stepped else 0.1
-                time.sleep(max(0.02, wait))
+                # keep the event loop turning, so the agents' background work (live mode) goes on
+                # even while paused, and a model call already sent does not time out
+                loop.run_until_complete(asyncio.sleep(max(0.02, wait)))
         except Exception as e:   # noqa: BLE001 - shown in the dashboard
             self.error = repr(e)
             self.snapshot = self._build_snapshot()
         finally:
+            self.mission.close()
             loop.close()
 
+    def _paced(self, t0: float):
+        """Called after each small simulation step inside a tick: spreads the tick's steps over
+        the time one tick may take at the chosen speed, and redraws the map now and then,
+        so the drones are seen moving instead of jumping."""
+        n = self.mission.steps_per_tick
+        state = {"i": 0}
+
+        def on_step() -> None:
+            state["i"] += 1
+            due = t0 + state["i"] / (max(self.speed, 0.1) * n)
+            if time.perf_counter() - self._last_snapshot >= self.min_redraw_s:
+                self.snapshot = self._build_snapshot()
+            return max(0.0, due - time.perf_counter())   # the mission waits this long
+        return on_step
+
     def _build_snapshot(self) -> dict:
+        with self.mission.state.lock:      # the agents may be changing the state on their thread
+            return self._snapshot_locked()
+
+    def _snapshot_locked(self) -> dict:
+        self._last_snapshot = time.perf_counter()
         m = self.mission
         st = m.state
         fig = draw_map(st, show_truth=self.show_truth, figsize=(7, 7))
@@ -116,7 +146,12 @@ class MissionRunner:
             "place": w.place,
             "messages": list(reversed(st.messages[-8:])),
             "ranked": sorted((r.public() for r in st.sightings.values()), key=lambda r: -r["rank_score"]),
-            "drones": st.drone_status(),
+            "crops": {sid: r.s.crop_jpeg for sid, r in st.sightings.items()},
+            # test-data label (evaluation only): shown in the dashboard when "show true position" is on
+            "labelled": ({sid: r.s.truth_victim is not None for sid, r in st.sightings.items()}
+                         if self.show_truth else {}),
+            "drones": [{**d, **st.latlon(d["x_m"], d["y_m"])} for d in st.drone_status()],
+            "phase": m.phase,
             "transcript": list(m.transcript[-15:]),
             "gate_checked": len(m.sim.gate.log),
             "gate_rejected": [{"drone": v.command.drone_id if v.command else None,
