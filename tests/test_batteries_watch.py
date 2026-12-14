@@ -69,7 +69,7 @@ def _until_pending(m: Mission):
 
 
 def test_a_drone_circles_over_a_pending_sighting_and_the_rest_keep_searching():
-    m = Mission(Settings(mission=MissionSettings(seed=2, max_steps=1440)), approver=DashboardApprover())
+    m = Mission(Settings(mission=MissionSettings(seed=2, max_steps=1440, watch_while_waiting=True)), approver=DashboardApprover())
     pending = _until_pending(m)
     assert pending
     sid = pending[0]
@@ -95,7 +95,7 @@ def test_a_drone_circles_over_a_pending_sighting_and_the_rest_keep_searching():
 
 
 def test_watch_is_handed_over_when_the_watcher_must_go_home():
-    m = Mission(Settings(mission=MissionSettings(seed=2, max_steps=1440)), approver=DashboardApprover())
+    m = Mission(Settings(mission=MissionSettings(seed=2, max_steps=1440, watch_while_waiting=True)), approver=DashboardApprover())
     sid = _until_pending(m)[0]
     first = next(d for d, s in m.state.watchers.items() if s == sid)
     m.sim.api.return_home(first)                    # e.g. the battery failsafe
@@ -106,7 +106,7 @@ def test_watch_is_handed_over_when_the_watcher_must_go_home():
 
 
 def test_several_sightings_can_wait_at_once_without_stopping_the_mission():
-    s = Settings(mission=MissionSettings(seed=7, n_victims=3, max_steps=1440))
+    s = Settings(mission=MissionSettings(seed=7, n_victims=3, max_steps=1440, watch_while_waiting=True))
     m = Mission(s, approver=DashboardApprover())     # nobody decides
 
     async def go():

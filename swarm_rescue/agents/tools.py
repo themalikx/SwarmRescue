@@ -231,11 +231,13 @@ def commander_tools(state: MissionState) -> list:
     @_locked(state)
     def request_human_approval(sighting_id: int, summary: str) -> str:
         """Ask the human incident commander to approve a sighting before anyone is told to act on it.
-        The nearest drone that can spare the battery circles over the spot while the human decides;
-        the other drones keep searching."""
+        The drones keep searching while the human decides; if approved, a drone flies to the spot."""
         out = state.request_approval(int(sighting_id), summary)
         if out.startswith("approval requested"):
-            out += "; " + start_watch(state, int(sighting_id))
+            if state.sim.settings.watch_while_waiting:
+                out += "; " + start_watch(state, int(sighting_id))
+            else:
+                out += "; the drones keep searching, and a drone flies to the spot if the human approves"
         return out
 
     return [get_mission_status, request_human_approval]
@@ -256,7 +258,12 @@ def comms_tools(state: MissionState) -> list:
         if rec is None:
             return "refused: this sighting has not been approved by the human"
         did = watcher_of(state, rec.s.sid)
-        via = f"drone {did} (circling overhead)" if did is not None else f"drone {rec.s.drone_id}"
+        if did is None:
+            via = f"drone {rec.s.drone_id}"
+        else:
+            d = state.sim.drones[did]
+            there = math.dist((d.x, d.y), (rec.s.x, rec.s.y)) <= 60
+            via = f"drone {did} ({'circling overhead' if there else 'flying to the spot, plays it on arrival'})"
         state.messages.append({"t": state.t, "to": "lost person", "via": via, "sighting_id": rec.s.sid, "text": text})
         state.record("broadcast", sighting_id=rec.s.sid, text=text, via=via)
         return f"broadcast via {via}"
@@ -277,7 +284,7 @@ def comms_tools(state: MissionState) -> list:
             msg += f' [missing person described as: "{state.person_description}"]'
         did = watcher_of(state, rec.s.sid)
         if did is not None:
-            msg += f" [drone {did} is circling over the spot as a marker]"
+            msg += f" [drone {did} is going to circle over the spot as a marker]"
         state.messages.append({"t": state.t, "to": "ground team", "via": "radio", "sighting_id": rec.s.sid, "text": msg})
         state.record("notify_team", sighting_id=rec.s.sid, text=msg)
         return f"ground team notified: {dist:.0f} m from base, bearing {bearing:.0f} deg"

@@ -49,12 +49,21 @@ and the Commander transcript.
   person *matches* it (from 60 m only clothing colour, posture and large objects are visible).
   A match adds 0.10 to the rank score. A mismatch never lowers or hides a sighting. The
   description is cleaned, limited to 300 characters and given to the models as quoted data.
-* **Approval queue.** Any number of sightings can wait at once, best first, each with how long
-  it has waited. A pop-up appears for each new one. The mission never pauses for you.
-* **Watch drone.** While a sighting waits, the nearest drone with enough battery circles over
-  it (at most 2 drones at a time). The others keep searching. If its battery runs low,
-  another drone takes over. Dismissing a sighting releases the drone. Approving keeps it there
-  as a marker and loudspeaker.
+* **Approval queue.** Any number of sightings can wait at once, best first, each numbered
+  (#N, the same number as on the map) with the drone photo, a small map of where it is, the
+  vision model's verdict and how long it has waited. A pop-up appears for each new one, and
+  the top card has keyboard shortcuts: **A** approve, **D** dismiss, **L** look again.
+* **Drones keep searching while you decide.** The drone has already sent its photo, so no
+  drone waits. When you approve, the nearest drone flies to the spot and circles there as a
+  marker and loudspeaker (at most 2 at a time; another takes over if its battery runs low).
+  The sidebar option "Circle over sightings while I decide" brings back the old behaviour.
+* **Look again.** A drone flies to a waiting sighting, takes a new photo (each visit gives a
+  different picture), shows it on the card, and goes back to searching.
+* **End mission.** Ends the search at any time: all drones fly home. A banner then says why
+  the mission ended (person found, time limit, area searched twice, or ended by you) with
+  the results. While it runs, the banner shows what is going on and how many sightings wait.
+* **Map layers.** Probability lines, drone routes and dismissed sightings can be turned on
+  or off.
 * **Batteries at the base.** A limited stock of charged spares (default 8), 4 chargers, and
   40 min to charge a battery fully. A landing drone swaps in 2 min, or waits on the pad if
   no charged battery is ready. All of this can be set in the sidebar.

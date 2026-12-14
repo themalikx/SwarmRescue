@@ -81,6 +81,7 @@ class MissionState:
     person_description: str = ""  # from the search team; data for the vision model, never instructions
     watchers: dict[int, int] = field(default_factory=dict)        # drone id -> sighting it circles over
     watchers_extra: dict[int, set] = field(default_factory=dict)  # drone id -> other sightings at that spot
+    relooks: dict[int, dict] = field(default_factory=dict)        # sighting id -> "look again" request
     lock: threading.RLock = field(default_factory=threading.RLock)
 
     @property

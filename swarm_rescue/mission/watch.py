@@ -1,7 +1,9 @@
-"""Watch drones: while a sighting waits for the human, one drone circles over it.
+"""Watch drones: one drone circles over a spot as a marker and loudspeaker.
 
-This gives a fresh look at the spot, keeps the person in view if they move, and
-puts a loudspeaker overhead the moment the human approves. The other drones
+By default a drone is sent when the human approves a sighting (the other drones
+keep searching while the human decides). With MissionSettings.watch_while_waiting
+a drone circles over a sighting already while it waits for the human, which keeps
+the person in view but takes that drone off the search. The other drones
 keep searching. Every move still goes through the safety gate, and the
 autopilot's battery failsafe ends a watch like any other flight.
 

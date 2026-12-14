@@ -24,7 +24,8 @@ from ..vision.onboard import make_onboard_sensor
 from .approval import AutoApprover
 from .state import MissionLog, MissionState
 from .vlm_check import check_new_sightings
-from .watch import maintain_watchers
+from .relook import maintain_relooks
+from .watch import maintain_watchers, start_watch, watcher_of
 
 
 @dataclass
@@ -87,6 +88,7 @@ class Mission:
         self._pass_announced = 0
         self.idle_retry_ticks = 4                     # remind the Commander every 2 min while idle
         self.phase = "flying"     # what the mission is doing now: flying | vision | agents (for the dashboard)
+        self.ended_by: str | None = None              # set when someone ends the mission early
         self._events: list = []                       # drone events since the last bookkeeping
         self._thinking = None     # live mode: the agents' work (a Future on their own thread)
         self._agent_loop: asyncio.AbstractEventLoop | None = None   # live mode: that thread's loop
@@ -229,10 +231,14 @@ class Mission:
         events, self._events = self._events, []
         self.approver.poll(self.state)
         maintain_watchers(self.state)
+        maintain_relooks(self.state)
         decided = [sid for sid, a in self.state.approvals.items()
                    if a.get("decision") is not None and sid not in self._announced]
         self._announced.update(decided)
         approved = [sid for sid in decided if self.state.approvals[sid]["decision"]]
+        for sid in approved:          # a drone flies to the approved spot: marker + loudspeaker
+            if watcher_of(self.state, sid) is None:
+                self.state.record("marker_sent", sighting_id=sid, result=start_watch(self.state, sid))
 
         # Report a drone when it becomes idle, and again every few ticks if it stays idle
         # (e.g. its re-plan was rejected by the safety gate), never on every tick.
@@ -263,8 +269,35 @@ class Mission:
     def _worth_asking(event: dict) -> bool:
         return len(event) > 1 and set(event) != {"t_minutes", "n_drones"}
 
+    def end(self, by: str = "the human") -> None:
+        """Stop the mission now: every flying drone returns to base, nothing more is sent."""
+        if self.ended_by is not None:
+            return
+        with self.state.lock:
+            self.ended_by = by
+            for d in self.sim.drones.values():
+                if d.status.value in ("flying", "hovering", "idle") and (d.x, d.y) != tuple(d.home):
+                    self.sim.api.return_home(d.did)
+            self.state.record("mission_ended", by=by)
+
+    @property
+    def end_reason(self) -> str | None:
+        """Why the mission is over (None while it runs)."""
+        if not self.done:
+            return None
+        if self.ended_by is not None:
+            return f"ended by {self.ended_by}"
+        w = self.sim.world
+        if all(v.found for v in w.victims):
+            return "the lost person was found and approved"
+        if self.sim.t >= self.settings.mission.max_steps * self.step_s:
+            return "time limit reached"
+        return f"the area was searched {self.sim.pass_no} times and nobody was confirmed"
+
     @property
     def done(self) -> bool:
+        if self.ended_by is not None:
+            return True
         # not finished while a human decision has not reached the Commander yet
         # (otherwise an approval would never be passed on to the Comms agent)
         if any(a.get("decision") is not None and sid not in self._announced

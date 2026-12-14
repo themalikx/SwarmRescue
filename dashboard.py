@@ -78,11 +78,13 @@ def find_place(query: str) -> list[dict]:
 
 
 def new_runner(seed: int, drones: int, victims: int, detector: str, images, description: str = "",
-               batteries: tuple[int, int, float] | None = None, area=None, live: bool = True) -> MissionRunner:
+               batteries: tuple[int, int, float] | None = None, area=None, live: bool = True,
+               watch_wait: bool = False) -> MissionRunner:
     s = load_settings()
     s.mission.seed, s.mission.n_drones, s.mission.n_victims = seed, drones, victims
     s.mission.max_steps = 1440
     s.mission.person_description = description
+    s.mission.watch_while_waiting = watch_wait
     if batteries:
         s.mission.spare_batteries, s.mission.chargers, s.mission.charge_minutes = batteries
     old = st.session_state.get("runner")
@@ -177,6 +179,11 @@ with st.sidebar:
         help="On: the drones keep flying while the vision model and the agents work, so a slow "
              "model costs mission time, like in real life (use a low speed for realistic timing). "
              "Off: the mission clock waits for the models.")
+    watch_wait = st.toggle(
+        "Circle over sightings while I decide", value=False,
+        help="Off (default): every drone keeps searching while you decide, and one flies to the spot "
+             "when you approve. On: a drone circles over each waiting sighting (keeps the person in "
+             "view, but that drone stops searching).")
     with st.expander("Batteries at the base"):
         defaults = MissionSettings()
         unlimited = st.checkbox("Unlimited spare batteries", value=False)
@@ -229,7 +236,7 @@ with st.sidebar:
             st.error("Could not load the map data for this place: " + "; ".join(area.notes) + ".")
         else:
             new_runner(int(seed), drones, victims, detector, load_scene(images) if images else None,
-                       description, batteries, area, live)
+                       description, batteries, area, live, watch_wait)
     runner: MissionRunner | None = st.session_state.get("runner")
     if runner is not None:
         st.caption(f"This mission: **{runner.area.name}**, **{runner.detector}** detector, "
@@ -249,10 +256,89 @@ with st.sidebar:
             runner.show_truth = truth
             runner.refresh()
         st.caption("Each step is 30 s of mission time. The Commander is called only when something happens.")
+        with st.expander("Map layers"):
+            layers = {"show_prob": st.checkbox("Probability lines (where the person likely is)", runner.show_prob),
+                      "show_routes": st.checkbox("Drone routes", runner.show_routes),
+                      "show_dismissed": st.checkbox("Dismissed sightings", runner.show_dismissed)}
+            if any(getattr(runner, k) != v for k, v in layers.items()):
+                for k, v in layers.items():
+                    setattr(runner, k, v)
+                runner.refresh()
+        if not runner.mission.done:
+            with st.popover("End mission", width="stretch"):
+                st.write("All drones fly back to base and nothing more is sent. Sightings still "
+                         "waiting stay undecided.")
+                if st.button("Yes, end the mission", type="primary", key=f"end-{id(runner)}"):
+                    runner.end_mission()
 
 
 with st.expander("Mission area: pick the place on the map", expanded=st.session_state.get("runner") is None):
     area_picker()
+
+
+def review_card(runner: MissionRunner, snap: dict, p: dict, first: bool) -> None:
+    """One sighting waiting for the human: photo, where it is, what the AI thinks, and the buttons."""
+    sid = p["sid"]
+    with st.container(border=True):
+        st.markdown(f"**#{sid}** · {p['summary']}")
+        a, b = st.columns(2, gap="small")
+        a.image(Image.open(io.BytesIO(p["crop"])), caption=f"#{sid}: drone photo (click to enlarge)",
+                width="stretch")
+        if p.get("minimap"):
+            b.image(p["minimap"], caption="where (about 400 m across)", width="stretch")
+        if p["vlm"]:
+            person, conf, reason = p["vlm"]
+            st.caption(f"Vision model: {'person' if person else 'no person'}, confidence {conf:.2f}: {reason}")
+        if p["match"]:
+            st.caption(f"Matches the description: **{p['match']}**")
+        where = (f"lat {p['latlon']['lat']:.5f}, lon {p['latlon']['lon']:.5f}" if p["latlon"]
+                 else f"x={p['x']:.0f} m, y={p['y']:.0f} m")
+        waited = snap["t_min"] - p["requested_t"] / 60
+        watch = f" · drone {p['watcher']} is circling over it" if p["watcher"] is not None else ""
+        st.caption(f"Rank {p['rank']:.2f} · onboard score {p['score']:.2f} · drone {p['drone']} · {where} · "
+                   f"⏱ waiting {waited:.1f} min{watch}")
+        r = p.get("relook")
+        if r:
+            icon = {"flying": "🛫", "done": "📷", "failed": "⚠️"}[r["status"]]
+            st.caption(f"{icon} {r['result']}")
+            for n, crop in zip(r["new_sids"], r["crops"]):
+                st.image(Image.open(io.BytesIO(crop)), caption=f"second look: sighting {n}", width=160)
+        elif sid in runner.notes:
+            st.caption(runner.notes[sid])
+        y, n, look = st.columns(3)
+        keys = {"y": "a", "n": "d", "l": "l"} if first else {}
+        if y.button("Approve", key=f"y{sid}", type="primary", width="stretch", shortcut=keys.get("y")):
+            runner.decide(sid, True)
+            st.rerun(scope="fragment")
+        if n.button("Dismiss", key=f"n{sid}", width="stretch", shortcut=keys.get("n")):
+            runner.decide(sid, False)
+            st.rerun(scope="fragment")
+        flying = bool(r and r["status"] == "flying")
+        if look.button("Look again", key=f"l{sid}", width="stretch", disabled=flying, shortcut=keys.get("l"),
+                       help="A drone flies there for a new picture, then goes back to searching."):
+            runner.look_again(sid)
+
+
+def status_banner(snap: dict) -> None:
+    """One line saying what is going on; at the end, why it ended and the results."""
+    sm = snap.get("summary")
+    if sm:
+        found = (f"found at {min(sm['found_t_min'].values()):.1f} min" if sm["found"] and sm["found_t_min"]
+                 else "not found")
+        text = (f"**Mission ended: {sm['reason']}.** Person {found} · {sm['t_min']:.1f} min · "
+                f"{sm['coverage']:.0%} of the area searched · {sm['sightings']} sightings · "
+                f"{sm['approved']} approved ({sm['false_approvals']} false alarm(s)) · "
+                f"{sm['llm_calls']} agent calls, {sm['vlm_calls']} image checks")
+        (st.success if sm["found"] else st.warning)(text, icon="🏁")
+        return
+    waiting = snap.get("waiting", 0)
+    state = {"running": "Searching", "paused": "Paused"}.get(snap["status"], snap["status"].capitalize())
+    text = (f"**{state}** · {snap['t_min']:.1f} min · {snap['coverage']:.0%} searched · "
+            f"{snap['n_sightings']} sightings")
+    if waiting:
+        st.error(f"{text} · **{waiting} waiting for your decision** (right)", icon="🚨")
+    else:
+        st.info(text + " · nothing waiting for you", icon="🛰️")
 
 
 def drone_positions(drones: list[dict]) -> None:
@@ -305,6 +391,7 @@ def live() -> None:
     if not snap:
         st.info("Preparing the mission ...")
         return
+    status_banner(snap)
     k = st.columns(6)
     k[0].metric("Status", snap["status"])
     k[1].metric("Mission time", f"{snap['t_min']:.1f} min")
@@ -355,33 +442,11 @@ def live() -> None:
         st.subheader(f"Approval needed ({len(pending)})" if pending else "Approval needed")
         if not pending:
             st.info("No sighting is waiting for you. The drones keep searching.")
-        elif len(pending) > 1:
-            st.caption("Most convincing first. The mission keeps running while you decide.")
-        for p in pending:
-            sid = p["sid"]
-            with st.container(border=True):
-                a, b = st.columns([1, 2], gap="medium")
-                a.image(Image.open(io.BytesIO(p["crop"])), caption=f"sighting {sid}", width="stretch")
-                b.markdown(f"**{p['summary']}**")
-                if p["vlm"]:
-                    person, conf, reason = p["vlm"]
-                    b.caption(f"Vision model: person={person}, confidence {conf:.2f} - {reason}")
-                if p["match"]:
-                    b.caption(f"Matches the description: **{p['match']}**")
-                where = (f"lat {p['latlon']['lat']:.5f}, lon {p['latlon']['lon']:.5f}" if p["latlon"]
-                         else f"x={p['x']:.0f} m, y={p['y']:.0f} m")
-                b.caption(f"Rank {p['rank']:.2f} · onboard score {p['score']:.2f} · found by drone {p['drone']} · {where}")
-                waited = snap["t_min"] - p["requested_t"] / 60
-                watch = (f"drone {p['watcher']} is circling over it" if p["watcher"] is not None
-                         else "no drone free to circle over it")
-                b.caption(f"⏱ waiting {waited:.1f} min (mission time) · {watch}")
-                y, n = b.columns(2)
-                if y.button("Approve", key=f"y{sid}", type="primary", width="stretch"):
-                    runner.decide(sid, True)
-                    st.rerun(scope="fragment")
-                if n.button("Dismiss", key=f"n{sid}", width="stretch"):
-                    runner.decide(sid, False)
-                    st.rerun(scope="fragment")
+        else:
+            st.caption("Most convincing first. The mission keeps running while you decide. "
+                       "Keys for the top card: **A** approve, **D** dismiss, **L** look again.")
+        for i, p in enumerate(pending):
+            review_card(runner, snap, p, first=(i == 0))
 
         if snap["decided"]:
             with st.expander(f"Your decisions ({len(snap['decided'])})"):

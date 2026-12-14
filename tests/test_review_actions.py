@@ -1,0 +1,70 @@
+"""Human review actions: drones keep searching while the human decides, a drone flies to an
+approved spot, "look again" takes a fresh picture, and the human can end the mission."""
+
+import asyncio
+
+from swarm_rescue.config import MissionSettings, Settings
+from swarm_rescue.mission.approval import DashboardApprover
+from swarm_rescue.mission.orchestrator import Mission
+from swarm_rescue.mission.relook import request_relook
+from swarm_rescue.mission.watch import watcher_of
+
+
+def _until_pending(seed=2, max_ticks=200):
+    m = Mission(Settings(mission=MissionSettings(seed=seed, max_steps=1440)), approver=DashboardApprover())
+
+    async def go():
+        await m.start()
+        for _ in range(max_ticks):
+            await m.tick()
+            if m.state.pending_approvals():
+                return
+    asyncio.run(go())
+    assert m.state.pending_approvals(), "the test needs a sighting waiting for the human"
+    return m
+
+
+def _ticks(m, n):
+    async def go():
+        for _ in range(n):
+            await m.tick()
+    asyncio.run(go())
+
+
+def test_drones_keep_searching_while_the_human_decides_and_one_flies_there_on_approval():
+    m = _until_pending()
+    sid = m.state.pending_approvals()[0]
+    _ticks(m, 4)
+    assert not m.state.watchers                          # nobody circles while waiting
+    m.state.decide(sid, True)
+    _ticks(m, 1)
+    assert watcher_of(m.state, sid) is not None         # a marker drone is on its way
+    kinds = [r["kind"] for r in m.state.log.rows]
+    assert "marker_sent" in kinds and "broadcast" in kinds
+
+
+def test_look_again_takes_a_fresh_picture_and_the_drone_goes_back_to_work():
+    m = _until_pending()
+    sid = m.state.pending_approvals()[0]
+    note = request_relook(m.state, sid)
+    assert "flying there" in note
+    did = m.state.relooks[sid]["drone"]
+    for _ in range(30):
+        _ticks(m, 1)
+        if m.state.relooks[sid]["status"] != "flying":
+            break
+    r = m.state.relooks[sid]
+    assert r["status"] == "done", r["result"]
+    assert "second look" in r["result"]
+    _ticks(m, 3)
+    assert m.sim.drones[did].status.value in ("flying", "returning", "charging")   # re-planned
+
+
+def test_the_human_can_end_the_mission():
+    m = _until_pending()
+    assert m.end_reason is None
+    m.end()
+    assert m.done and m.end_reason == "ended by the human"
+    assert all(d.status.value in ("returning", "charging", "landed") or (d.x, d.y) == tuple(d.home)
+               for d in m.sim.drones.values())
+    assert any(r["kind"] == "mission_ended" for r in m.state.log.rows)

@@ -20,6 +20,7 @@ import matplotlib.pyplot as plt
 from ..config import Settings
 from ..mission.approval import DashboardApprover
 from ..mission.orchestrator import Mission
+from ..mission.relook import request_relook
 from ..mission.watch import watcher_of
 from .map_view import draw_map
 
@@ -42,6 +43,12 @@ class MissionRunner:
         self.snapshot: dict = {}
         self.step_seconds = 0.0        # how long the last step took
         self._decisions: list[tuple[int, bool]] = []
+        self._actions: list[tuple[str, int | None]] = []     # look again / end, applied by the mission thread
+        self.notes: dict[int, str] = {}                       # sighting id -> last "look again" answer
+        self.show_prob = False         # map layers
+        self.show_dismissed = False
+        self.show_routes = True
+        self._minimaps: dict[int, bytes] = {}
         self.decided: set[int] = set()   # sighting ids the human has clicked (shown at once)
         self._refresh = True
         self._stop = False
@@ -54,6 +61,16 @@ class MissionRunner:
     def decide(self, sid: int, approved: bool) -> None:
         self.decided.add(sid)
         self._decisions.append((sid, approved))
+        self._refresh = True
+
+    def look_again(self, sid: int) -> None:
+        """Ask for a fresh picture of a sighting (a drone flies there)."""
+        self._actions.append(("look_again", sid))
+        self._refresh = True
+
+    def end_mission(self) -> None:
+        """Stop the mission: all drones return to base."""
+        self._actions.append(("end", None))
         self._refresh = True
 
     def refresh(self) -> None:
@@ -71,6 +88,14 @@ class MissionRunner:
                 while self._decisions:
                     sid, ok = self._decisions.pop(0)
                     self.mission.state.decide(sid, ok, by="human (dashboard)")
+                    self._refresh = True
+                while self._actions:
+                    kind, sid = self._actions.pop(0)
+                    with self.mission.state.lock:
+                        if kind == "look_again":
+                            self.notes[sid] = request_relook(self.mission.state, sid)
+                        elif kind == "end":
+                            self.mission.end("the human (dashboard)")
                     self._refresh = True
                 stepped = False
                 if not self.paused and not self.mission.done:
@@ -115,7 +140,8 @@ class MissionRunner:
         self._last_snapshot = time.perf_counter()
         m = self.mission
         st = m.state
-        fig = draw_map(st, show_truth=self.show_truth, figsize=(7, 7))
+        fig = draw_map(st, show_truth=self.show_truth, figsize=(7, 7), show_prob=self.show_prob,
+                       show_dismissed=self.show_dismissed, show_routes=self.show_routes)
         buf = io.BytesIO()
         fig.savefig(buf, format="png", dpi=100)
         plt.close(fig)
@@ -128,7 +154,9 @@ class MissionRunner:
                             "rank": rec.rank_score, "requested_t": st.approvals[sid]["requested_t"],
                             "watcher": watcher_of(st, sid), "latlon": st.latlon(rec.s.x, rec.s.y),
                             "match": rec.vlm.match if rec.vlm else None,
-                            "vlm": (rec.vlm.person, rec.vlm.confidence, rec.vlm.reason) if rec.vlm else None})
+                            "vlm": (rec.vlm.person, rec.vlm.confidence, rec.vlm.reason) if rec.vlm else None,
+                            "minimap": self._minimap(sid, rec.s.x, rec.s.y),
+                            "relook": self._relook_view(sid)})
         pending.sort(key=lambda p: -p["rank"])          # most convincing first
         decided = [{"sighting_id": sid, "decision": "approved" if a["decision"] else "dismissed",
                     "waited_min": round((a.get("decided_t", st.t) - a["requested_t"]) / 60, 1),
@@ -152,12 +180,53 @@ class MissionRunner:
                          if self.show_truth else {}),
             "drones": [{**d, **st.latlon(d["x_m"], d["y_m"])} for d in st.drone_status()],
             "phase": m.phase,
+            "end_reason": m.end_reason,
+            "summary": self._summary() if m.done else None,
+            "waiting": len(st.pending_approvals()),
             "transcript": list(m.transcript[-15:]),
             "gate_checked": len(m.sim.gate.log),
             "gate_rejected": [{"drone": v.command.drone_id if v.command else None,
                                "action": v.command.action if v.command else None, "reason": v.reason}
                               for v in m.sim.gate.log if not v.approved][-20:],
         }
+
+    def _relook_view(self, sid: int) -> dict | None:
+        """What the card shows about "look again": status text and the new picture(s)."""
+        st = self.mission.state
+        r = st.relooks.get(sid)
+        if r is None:
+            return None
+        crops = [st.sightings[n].s.crop_jpeg for n in r["new_sids"] if n in st.sightings]
+        return {"status": r["status"], "result": r["result"], "crops": crops, "new_sids": list(r["new_sids"])}
+
+    def _minimap(self, sid: int, x: float, y: float, half_m: float = 200.0) -> bytes | None:
+        """A small piece of the map around a sighting (about 400 m across), with a red ring."""
+        if sid in self._minimaps:
+            return self._minimaps[sid]
+        w = self.mission.sim.world
+        if w.basemap is None:
+            return None
+        from PIL import Image, ImageDraw
+        img = Image.fromarray(w.basemap)
+        k = img.width / w.extent_m                      # pixels per metre
+        box = (int((x - half_m) * k), int((y - half_m) * k), int((x + half_m) * k), int((y + half_m) * k))
+        crop = img.crop(box).resize((240, 240))
+        d = ImageDraw.Draw(crop)
+        d.ellipse((108, 108, 132, 132), outline=(220, 30, 30), width=3)
+        d.line((120, 100, 120, 140), fill=(220, 30, 30), width=1)
+        d.line((100, 120, 140, 120), fill=(220, 30, 30), width=1)
+        buf = io.BytesIO()
+        crop.save(buf, format="PNG")
+        self._minimaps[sid] = buf.getvalue()
+        return self._minimaps[sid]
+
+    def _summary(self) -> dict:
+        r = self.mission.result()
+        return {"reason": self.mission.end_reason, "t_min": r.t_end_min, "coverage": r.coverage,
+                "sightings": r.sightings, "approvals": r.approvals_requested,
+                "approved": len(self.mission.state.by_status("approved")),
+                "false_approvals": r.false_approvals, "found": r.found_all,
+                "found_t_min": r.found_t_min, "llm_calls": r.llm_calls, "vlm_calls": r.vlm_calls}
 
     def result(self) -> dict:
         return asdict(self.mission.result())

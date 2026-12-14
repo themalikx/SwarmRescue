@@ -63,11 +63,30 @@ def test_dashboard_renders_and_runs():
     # a click is queued and applied by the mission thread, even while paused
     pending = runner.mission.state.pending_approvals()
     if pending:
+        # the review card: numbered, with "Look again", which sends a drone for a new picture
+        assert any(f"#{pending[0]}" in m.value for m in at.markdown)
+        next(b for b in at.button if b.label == "Look again").click().run()
+        assert not at.exception
+        deadline = time.time() + 10
+        while time.time() < deadline and pending[0] not in runner.mission.state.relooks:
+            time.sleep(0.1)
+        assert pending[0] in runner.mission.state.relooks
         runner.decide(pending[0], False)
         deadline = time.time() + 10
         while time.time() < deadline and runner.mission.state.pending_approvals():
             time.sleep(0.1)
         assert pending[0] not in runner.mission.state.pending_approvals()
+    # the human ends the mission: drones go home and the banner says why it ended
+    at.run()
+    next(b for b in at.button if b.label == "Yes, end the mission").click().run()
+    deadline = time.time() + 10
+    while time.time() < deadline and not runner.mission.done:
+        time.sleep(0.1)
+    assert runner.mission.end_reason == "ended by the human (dashboard)"
+    time.sleep(0.5)
+    at.run()
+    assert not at.exception
+    assert any("Mission ended: ended by the human" in w.value for w in list(at.warning) + list(at.success))
     runner.stop()
 
 

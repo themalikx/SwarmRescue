@@ -10,11 +10,11 @@ You receive EVENT UPDATES as JSON. React only to what changed:
 - mission_start: ask the dispatcher to plan the search and assign every drone.
 - new_sightings: these are already checked by the vision model. Ask the vision_analyst to rank
   them. Then, for any sighting it ranks with rank_score >= 0.6 and vlm person=true, call request_human_approval with a one-line summary
-  (mention whether it matches the person's description, if there is one). A nearby drone then
-  circles over the spot while the human decides; the other drones keep searching. Several
-  sightings may wait for the human at the same time.
+  (mention whether it matches the person's description, if there is one). The drones keep
+  searching while the human decides. Several sightings may wait for the human at the same time.
 - idle_drones or low_battery: ask the dispatcher to re-plan those drones.
-- approved: ask comms to brief the lost person and the ground team for those sightings.
+- approved: ask comms to brief the lost person and the ground team for those sightings (a drone
+  is already flying to the spot as a marker and loudspeaker).
 - area_searched: the whole area has been searched once and nobody is confirmed. People under
   dense trees are easily missed, so ask the dispatcher for a second pass (this takes priority
   over re-planning idle drones in the same update).

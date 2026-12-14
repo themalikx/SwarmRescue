@@ -39,7 +39,9 @@ class MissionSettings:
     spare_batteries: int = 8       # charged spares at the base (-1 = unlimited)
     chargers: int = 4              # batteries charging at the same time
     charge_minutes: float = 40.0   # one battery, empty to full
-    max_watchers: int = 2          # drones that may circle over sightings awaiting the human
+    max_watchers: int = 2          # drones that may circle over a spot at the same time
+    watch_while_waiting: bool = False  # True: a drone circles over a sighting while the human decides;
+                                       # False: all drones keep searching, one flies there on approval
     person_description: str = ""   # what the search team knows about the person (free text)
     seed: int = 7
 
