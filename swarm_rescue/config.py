@@ -49,6 +49,7 @@ class MissionSettings:
                                        # False: all drones keep searching, one flies there on approval
     end_on_approval: bool = False      # end the search once the human has approved as many sightings as
                                        # there are lost people (after the messages are sent)
+    agentic_vision: bool = True    # the Vision Analyst agent chooses to verify new sightings (code checks any it skipped)
     person_description: str = ""   # what the search team knows about the person (free text)
     seed: int = 7
 

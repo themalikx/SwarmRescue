@@ -203,8 +203,8 @@ def vision_tools(state: MissionState, vlm: VLMChecker) -> list:
 
     @tool
     async def verify_with_vlm(sighting_id: int) -> str:
-        """Ask the vision-language model about this sighting's crop. The mission already checks
-        every new sighting in code, so this is only needed if one is still unchecked."""
+        """Ask the vision-language model about this sighting's crop (the person check). Call it for
+        every new sighting you are given."""
         rec = state.sightings.get(int(sighting_id))
         if rec is None:
             return _j({"error": f"no sighting {sighting_id}"})

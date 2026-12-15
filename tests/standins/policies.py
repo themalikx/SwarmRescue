@@ -88,7 +88,11 @@ def dispatcher(turn: Turn):
 
 
 def vision(turn: Turn):
-    # sightings arrive already checked by the vision model (in code), so only rank them
+    verify = turn.task_json().get("verify")
+    if verify:                      # verify every new sighting with the vision model, then stop
+        if not turn.called("verify_with_vlm"):
+            return [("verify_with_vlm", {"sighting_id": i}) for i in verify]
+        return f"Verified sightings {verify}."
     if not turn.called("rank_sightings"):
         return [("rank_sightings", {})]
     r = turn.called("rank_sightings")[0]

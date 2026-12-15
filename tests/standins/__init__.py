@@ -8,6 +8,7 @@ import numpy as np
 from swarm_rescue import setup_check
 from swarm_rescue.agents import prompts, team
 from swarm_rescue.llm.clients import VLMChecker, VLMVerdict
+from swarm_rescue.agents import tools
 from swarm_rescue.mission import baseline, orchestrator, vlm_check
 from swarm_rescue.vision import scene
 
@@ -63,5 +64,6 @@ def install() -> None:
     orchestrator.VLMChecker = baseline.VLMChecker = ScriptedVLM
     orchestrator.make_detector = SimulatedDetector
     vlm_check.check_sighting = _check_sighting
+    tools.check_sighting = _check_sighting       # the Vision Analyst's verify_with_vlm tool
     scene.make_scene = lambda images=None: _real_scene(images) if images else DrawnScene()
     setup_check.problems = lambda photos=None: []

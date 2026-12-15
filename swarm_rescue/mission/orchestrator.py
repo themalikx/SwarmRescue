@@ -26,7 +26,7 @@ from . import ai_link
 from .ai_calls import AICallLog
 from .approval import AutoApprover
 from .state import MissionLog, MissionState
-from .vlm_check import check_new_sightings, save_sighting
+from .vlm_check import MAX_ATTEMPTS, check_new_sightings, save_sighting
 from .relook import maintain_relooks
 from .watch import maintain_watchers, start_watch, watcher_of
 
@@ -154,7 +154,7 @@ class Mission:
             if wait:
                 time.sleep(wait)
         self._receive()
-        # Every new sighting goes to the vision model here, in code (not left to an agent's choice).
+        # The Vision Analyst agent verifies new sightings here (code checks any it skipped).
         # Only checked sightings are passed on to the Commander; a failed check is retried next tick.
         if self.state.by_status("new"):
             self.phase = "vision"
@@ -325,8 +325,30 @@ class Mission:
         for e in self._events:
             self.state.record(f"drone_{e.kind}", drone_id=e.drone_id, detail=e.detail)
 
+    async def _ask_vision_analyst(self, sids: list[int]) -> None:
+        """The Vision Analyst agent decides to verify each new sighting with the vision model (tool call)."""
+        text = ("NEW SIGHTINGS TO VERIFY " + json.dumps({"verify": sids})
+                + "\nCall verify_with_vlm for every one of them.")
+        with span(f"vision analyst verifies {len(sids)} sighting(s)", **{"swarm.sightings": json.dumps(sids)}):
+            try:
+                await self.team.vision.run(text)
+            finally:
+                self.state.calls.close_agent_calls()
+
     async def _check_sightings(self) -> list[int]:
-        new = await check_new_sightings(self.state, self.vlm, self.images_dir)
+        """The Vision Analyst verifies new sightings (agentic). Plain code is only the safety net:
+        it checks any sighting the agent skipped, so none is left unchecked."""
+        with self.state.lock:
+            asked = [r.s.sid for r in self.state.by_status("new")
+                     if r.vlm is None and r.vlm_attempts < MAX_ATTEMPTS]
+        if asked and self.settings.mission.agentic_vision:
+            await self._ask_vision_analyst(asked)
+        by_code = await check_new_sightings(self.state, self.vlm, self.images_dir)
+        by_agent = [sid for sid in asked if sid not in by_code and self.state.sightings[sid].vlm is not None]
+        if self.images_dir is not None:
+            for sid in by_agent:
+                save_sighting(self.images_dir, self.state.sightings[sid])
+        new = sorted(set(by_code) | set(by_agent))
         if new:
             from ..agents.tools import rank_all      # local import avoids a cycle
             with self.state.lock:
