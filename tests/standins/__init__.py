@@ -3,6 +3,8 @@ program itself has no offline mode. install() puts them in place of the real par
 
 from __future__ import annotations
 
+import zlib
+
 import numpy as np
 
 from swarm_rescue import setup_check
@@ -28,24 +30,27 @@ def scripted_agent(turn):
 class ScriptedVLM(VLMChecker):
     def __init__(self, llm, seed: int = 0):
         self.llm, self.calls, self.seconds = llm, 0, 0.0
-        self._rng = np.random.default_rng(seed)
+        self._seed, self._rng = seed, np.random.default_rng(seed)
 
     async def _check(self, crop_jpeg: bytes, description: str = "") -> VLMVerdict:
         self.calls += 1
-        return self.verdict(TRUTH.get(crop_jpeg), description)
+        # the verdict depends on the photo, not on the order of the calls (the agent may check in any order)
+        rng = np.random.default_rng([self._seed, zlib.crc32(crop_jpeg)])
+        return self.verdict(TRUTH.get(crop_jpeg), description, rng)
 
-    def verdict(self, truth_victim: int | None, description: str = "") -> VLMVerdict:
+    def verdict(self, truth_victim: int | None, description: str = "", rng=None) -> VLMVerdict:
         """Offline stand-in: right about 85% of the time (uses evaluation ground truth).
         With a description it says "yes" for most real victims and "unclear" otherwise."""
-        correct = self._rng.random() < 0.85
+        rng = rng if rng is not None else self._rng
+        correct = rng.random() < 0.85
         person = (truth_victim is not None) == correct
-        conf = float(np.clip(self._rng.normal(0.8 if correct else 0.55, 0.1), 0.05, 0.99))
+        conf = float(np.clip(rng.normal(0.8 if correct else 0.55, 0.1), 0.05, 0.99))
         reason = "human shape with head and clothing colour" if person else "looks like a rock, log or shadow"
         match = None
         if description:
             match = "unclear"
             if person:
-                match = "yes" if (truth_victim is not None and self._rng.random() < 0.7) else "unclear"
+                match = "yes" if (truth_victim is not None and rng.random() < 0.7) else "unclear"
         return VLMVerdict(person, conf, reason + " (scripted)", "scripted", match)
 
 
