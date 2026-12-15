@@ -12,3 +12,14 @@ AI models on Lehmus: **Qwen3.8-Flash-Next-NVFP4 (agents), jwwqblcgkizlhxjjbkcp (
 | stream low (640 px, q10)       |      101 |      337 |    0.05  |                    2.683 |           13.9 |           133.2 |
 
 ![](experiment_a.png)
+
+## Experiment B: agent re-planning vs fixed grid plan
+
+| arm    |   scenarios | found   |   median minutes to find | 25-75% range   |   mean coverage |   model calls (mean) |   VLM calls (mean) |   false approvals |   unsafe commands blocked |
+|:-------|------------:|:--------|-------------------------:|:---------------|----------------:|---------------------:|-------------------:|------------------:|--------------------------:|
+| agents |           5 | 100%    |                      8.5 | 8.5-24.5       |            0.31 |                   85 |                 12 |                 0 |                         3 |
+| fixed  |           5 | 100%    |                     23   | 11.0-23.0      |            0.57 |                    0 |                 19 |                 0 |                         0 |
+
+Not-found scenarios are counted as 120 min in the medians.
+
+![](experiment_b.png)
