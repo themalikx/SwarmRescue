@@ -92,6 +92,9 @@ final map and the Commander transcript.
 * **If the AI cannot be reached** (for example the VPN drops), a yellow warning appears. The drones
   keep searching and taking photos, and the program tries again every 10 s. After 5 min without
   the AI the drones fly home and the mission ends. Unchecked photos are saved in the run folder.
+* **AI calls tab.** A live list of every agent, tool and photo call: who made it, how long it took and
+  whether it worked. Click a row to read the full prompt and answer. The newest 100 are shown, and all
+  of them are saved in `runs/<mission>/ai_calls.jsonl`. The API key is never shown or saved.
 * **Refreshing the page** does not stop the mission: the page connects to it again.
 * **Map layers.** Probability lines, drone routes and dismissed sightings can be turned on
   or off.

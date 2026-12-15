@@ -13,7 +13,8 @@ import asyncio
 import json
 from pathlib import Path
 
-from ..llm.clients import VLMChecker
+from ..llm.clients import VLMChecker, vlm_prompt
+from .ai_calls import NO_ANSWER
 from .state import MissionState, SightingRecord
 
 MAX_PARALLEL = 4      # vision model calls at the same time
@@ -25,11 +26,18 @@ async def check_sighting(state: MissionState, vlm: VLMChecker, rec: SightingReco
     if rec.vlm is not None:
         return True
     rec.vlm_attempts += 1
+    cid = state.calls.start("photo", "program", f"checks photo of sighting {rec.s.sid}",
+                            vlm_prompt(state.person_description) + "\n\n[+ the photo]", state.t, sid=rec.s.sid)
     try:
         verdict = await vlm.check(rec.s.crop_jpeg, state.person_description)
+    except asyncio.CancelledError:
+        state.calls.finish(cid, error=NO_ANSWER)
+        raise
     except Exception as e:   # noqa: BLE001 - a network error must not stop the mission
+        state.calls.finish(cid, error=repr(e))
         state.record("vlm_error", sighting_id=rec.s.sid, attempt=rec.vlm_attempts, error=repr(e)[:200])
         return False
+    state.calls.finish(cid, verdict.raw or f"person={verdict.person}, confidence={verdict.confidence:.2f}: {verdict.reason}")
     with state.lock:
         rec.vlm = verdict
         if rec.status == "new":

@@ -26,6 +26,7 @@ from PIL import Image
 from swarm_rescue import setup_check
 from swarm_rescue.config import MissionSettings, load_settings
 from swarm_rescue.mission import ai_link
+from swarm_rescue.ui.calls_view import ai_calls_tab
 from swarm_rescue.ui.runner import MissionRunner
 
 st.set_page_config(page_title="SwarmRescue", layout="wide")
@@ -359,7 +360,7 @@ def status_banner(snap: dict) -> None:
     text = (f"**{state}** · {snap['t_min']:.1f} min · {snap['coverage']:.0%} searched · "
             f"{snap['n_sightings']} sightings · found {snap['found']}/{snap['victims']}")
     if waiting:
-        st.markdown(f":red-background[🚨 {text} · **{waiting} waiting for your decision** (right)]")
+        st.markdown(f":red-background[🚨 {text} · **{waiting} waiting for your decision** (Mission tab)]")
     else:
         st.markdown(f":blue-background[🛰️ {text} · nothing waiting for you]")
 
@@ -401,26 +402,8 @@ def sighting_viewer(snap: dict) -> None:
                                    else "**no labelled person in this image** (anyone you see was not labelled)"))
 
 
-@st.fragment(run_every=0.5)
-def live() -> None:
-    runner: MissionRunner | None = st.session_state.get("runner")
-    if runner is None:
-        st.info("Search a place or click the map to set where the person was last seen, then click "
-                "**New mission** in the sidebar.")
-        return
-    snap = runner.snapshot
-    if runner.error:
-        st.error(f"Mission stopped: {runner.error}")
-    if not snap:
-        st.info("Preparing the mission ...")
-        return
-    status_banner(snap)
-    down = snap.get("ai_down")
-    if down:
-        left = max(0.0, ai_link.GIVE_UP_S - down["waited"]) / 60
-        st.warning(f"**AI not available:** {down['why']}. The drones finish their routes, keep taking photos and "
-                   f"then wait at the base. {snap['unchecked']} photo(s) saved for checking. Trying again every "
-                   f"{ai_link.RETRY_S:.0f} s; without the AI the mission ends in {left:.1f} min.")
+def mission_tab(runner: MissionRunner, snap: dict) -> None:
+    """The map, the sightings waiting for a decision, and the tables."""
     t = snap["timing"]
     m = runner.mission
     g = st.columns(5)
@@ -505,6 +488,36 @@ def live() -> None:
         st.write(f"{snap['gate_checked']} commands checked, {len(snap['gate_rejected'])} rejected")
         if snap["gate_rejected"]:
             st.dataframe(pd.DataFrame(snap["gate_rejected"]), hide_index=True, width="stretch")
+
+
+@st.fragment(run_every=0.5)
+def live() -> None:
+    runner: MissionRunner | None = st.session_state.get("runner")
+    if runner is None:
+        st.info("Search a place or click the map to set where the person was last seen, then click "
+                "**New mission** in the sidebar.")
+        return
+    snap = runner.snapshot
+    if runner.error:
+        st.error(f"Mission stopped: {runner.error}")
+    if not snap:
+        st.info("Preparing the mission ...")
+        return
+    status_banner(snap)
+    down = snap.get("ai_down")
+    if down:
+        left = max(0.0, ai_link.GIVE_UP_S - down["waited"]) / 60
+        st.warning(f"**AI not available:** {down['why']}. The drones finish their routes, keep taking photos and "
+                   f"then wait at the base. {snap['unchecked']} photo(s) saved for checking. Trying again every "
+                   f"{ai_link.RETRY_S:.0f} s; without the AI the mission ends in {left:.1f} min.")
+    # only the open tab is drawn, so the keys A / D / L cannot decide about a card you do not see
+    mission, calls = st.tabs(["🗺️ Mission", "🤖 AI calls"], key="main_tab", on_change="rerun")
+    if calls.open:
+        with calls:
+            ai_calls_tab(runner)
+    else:
+        with mission:
+            mission_tab(runner, snap)
 
 
 live()

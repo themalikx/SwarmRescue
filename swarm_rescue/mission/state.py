@@ -21,6 +21,7 @@ from ..llm.clients import VLMVerdict
 from ..sim.simulator import Simulator
 from ..sim.world import Cell
 from ..vision.onboard import Sighting
+from .ai_calls import AICallLog
 
 
 @dataclass
@@ -69,6 +70,7 @@ class MissionLog:
 class MissionState:
     sim: Simulator
     log: MissionLog = field(default_factory=lambda: MissionLog(None))
+    calls: AICallLog = field(default_factory=AICallLog)            # every AI call, for the dashboard
     sightings: dict[int, SightingRecord] = field(default_factory=dict)
     approvals: dict[int, dict] = field(default_factory=dict)       # sid -> {summary, requested_t, decision}
     messages: list[dict] = field(default_factory=list)

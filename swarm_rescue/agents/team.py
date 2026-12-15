@@ -2,18 +2,18 @@
 
 The Commander is the supervisor. The Dispatcher, Vision Analyst and Comms
 agents are given to it as tools (Agent.as_tool), so it decides who works on
-what. Every model call is counted and timed by a chat middleware.
+what. Every model and tool call is counted, timed and recorded (mission/ai_calls.py).
 """
 
 from __future__ import annotations
 
-import time
 from dataclasses import dataclass
 
-from agent_framework import Agent, chat_middleware
+from agent_framework import Agent
 
 from ..config import LLMSettings
 from ..llm.clients import VLMChecker, make_chat_client
+from ..mission.ai_calls import recorders
 from ..mission.state import MissionState
 from . import prompts
 from .tools import commander_tools, comms_tools, dispatcher_tools, vision_tools
@@ -28,25 +28,18 @@ class Team:
 
 
 def build_team(state: MissionState, llm: LLMSettings, vlm: VLMChecker) -> Team:
-    @chat_middleware
-    async def count_calls(context, call_next):
-        state.llm_calls += 1
-        t0 = time.perf_counter()
-        try:
-            await call_next()
-        finally:
-            state.llm_seconds += time.perf_counter() - t0
+    def mw(name, agent_tools=()):
+        return recorders(state, name, llm.model, agent_tools)
 
-    mw = [count_calls]
     dispatcher = Agent(make_chat_client(llm), prompts.DISPATCHER, name="dispatcher",
                        description="Plans sectors and flies drones through the safety gate",
-                       tools=dispatcher_tools(state), middleware=mw)
+                       tools=dispatcher_tools(state), middleware=mw("dispatcher"))
     vision = Agent(make_chat_client(llm), prompts.VISION, name="vision_analyst",
                    description="Checks onboard sightings with a vision model and ranks them",
-                   tools=vision_tools(state, vlm), middleware=mw)
+                   tools=vision_tools(state, vlm), middleware=mw("vision_analyst"))
     comms = Agent(make_chat_client(llm), prompts.COMMS, name="comms",
                   description="Briefs the lost person and the ground team after human approval",
-                  tools=comms_tools(state), middleware=mw)
+                  tools=comms_tools(state), middleware=mw("comms"))
     sub_agents = [
         dispatcher.as_tool(name="dispatcher", description=dispatcher.description,
                            arg_description="What the dispatcher should do"),
@@ -57,5 +50,5 @@ def build_team(state: MissionState, llm: LLMSettings, vlm: VLMChecker) -> Team:
     ]
     commander = Agent(make_chat_client(llm), prompts.COMMANDER, name="commander",
                       description="Mission supervisor", tools=[*commander_tools(state), *sub_agents],
-                      middleware=mw)
+                      middleware=mw("commander", ("dispatcher", "vision_analyst", "comms")))
     return Team(commander, dispatcher, vision, comms)

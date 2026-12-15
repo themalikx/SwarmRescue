@@ -66,6 +66,7 @@ class VLMVerdict:
     reason: str
     model: str
     match: str | None = None     # "yes" | "no" | "unclear" when a person description was given
+    raw: str = ""                # the model's answer, word for word
 
 
 def _parse_verdict(text: str, model: str) -> VLMVerdict:
@@ -133,4 +134,6 @@ class VLMChecker:
                 input=[{"role": "user", "content": [{"type": "input_text", "text": prompt},
                                                     {"type": "input_image", "image_url": url}]}])
             text = r.output_text
-        return _parse_verdict(text, self.llm.vlm_model)
+        v = _parse_verdict(text, self.llm.vlm_model)
+        v.raw = text
+        return v

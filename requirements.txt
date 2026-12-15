@@ -18,7 +18,7 @@ scikit-learn>=1.4
 matplotlib>=3.8
 pandas>=2.1
 pytest>=8.0
-streamlit>=1.45        # width="stretch"
+streamlit>=1.68        # tabs that know which one is open
 tabulate>=0.9
 
 # Real places on the map (OpenStreetMap, Nominatim, Overpass, Open-Meteo; no API keys)

@@ -23,6 +23,7 @@ from ..sim.world import World
 from ..vision.detector import make_detector
 from ..vision.onboard import make_onboard_sensor
 from . import ai_link
+from .ai_calls import AICallLog
 from .approval import AutoApprover
 from .state import MissionLog, MissionState
 from .vlm_check import check_new_sightings, save_sighting
@@ -75,7 +76,9 @@ class Mission:
         setup_tracing()                           # only if TRACING=on in .env
         self.sim = build_simulation(settings, mode, images=images, area=area)
         self.state = MissionState(self.sim, MissionLog(run_dir / "mission.db" if run_dir else None),
-                                  person_description=clean_description(settings.mission.person_description))
+                                  person_description=clean_description(settings.mission.person_description),
+                                  calls=AICallLog(run_dir / "ai_calls.jsonl" if run_dir else None,
+                                                  secret=settings.llm.api_key))
         self.vlm = VLMChecker(settings.llm)
         self.team = build_team(self.state, settings.llm, self.vlm)
         self.approver = approver or AutoApprover()
@@ -104,7 +107,10 @@ class Mission:
         text = "EVENT UPDATE " + json.dumps(event) + "\nDecide what to do next."
         what = ", ".join(k for k in event if not k.endswith("_cell")) or "update"
         with span(f"mission t={self.sim.t / 60:.1f} min: {what}", **{"swarm.event": json.dumps(event)[:2000]}):
-            reply = await self.team.commander.run(text)
+            try:
+                reply = await self.team.commander.run(text)
+            finally:
+                self.state.calls.close_agent_calls()
         self.transcript.append({"t": self.sim.t, "event": event, "reply": reply.text})
         self.state.record("commander", event=event, reply=reply.text[:500])
 
