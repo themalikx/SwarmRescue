@@ -3,7 +3,7 @@
 * forests, paths, streams and lakes: OpenStreetMap via the Overpass API (ODbL)
 * ground height: Open-Meteo elevation API (Copernicus DEM, about 90 m resolution)
 
-Both are turned into the same 30 x 30 arrays the synthetic world uses, so the
+Both are turned into the same 30 x 30 arrays the generated world uses, so the
 probability map and the behaviour model work unchanged. Downloads are cached.
 """
 

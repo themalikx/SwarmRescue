@@ -3,11 +3,11 @@ from swarm_rescue.sim.simulator import Simulator
 from swarm_rescue.sim.world import World
 from swarm_rescue.vision.camera import Camera
 from swarm_rescue.vision.crops import compress_like_stream, crop_with_context
-from swarm_rescue.vision.detector import SimulatedDetector
 from swarm_rescue.vision.onboard import make_onboard_sensor
-from swarm_rescue.vision.synthetic import render_cell
 from swarm_rescue.vision.tiling import make_tiles, nms
 import numpy as np
+
+from standins.camera import DrawnScene, SimulatedDetector, render_cell
 
 
 def test_person_px_matches_plan_figure():
@@ -34,19 +34,12 @@ def test_render_and_crop():
     assert c.width == c.height >= 96
 
 
-def test_tiling_beats_resizing_and_trees_hurt():
-    tiled = SimulatedDetector()
-    resized = SimulatedDetector(input_width_px=640, model_strength=0.8, compression_penalty=1.0)
-    assert tiled.p_detect(0.0) > resized.p_detect(0.0)
-    assert tiled.p_detect(0.0) > tiled.p_detect(0.9)
-
-
 def test_stream_mode_sends_far_more_bytes():
     totals = {}
     for mode in ("onboard", "stream"):
         s = MissionSettings(seed=4, n_drones=2)
         w = World(seed=4)
-        sim = Simulator(w, s, sensor=make_onboard_sensor(SimulatedDetector(), mode))
+        sim = Simulator(w, s, sensor=make_onboard_sensor(SimulatedDetector(), DrawnScene(), mode))
         cells = [(r, c) for r in range(20, 26) for c in range(0, 6)]
         sim.api.scan_cells(0, cells)
         for _ in range(60):

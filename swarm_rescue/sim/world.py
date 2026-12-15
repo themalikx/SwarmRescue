@@ -44,7 +44,7 @@ class World:
     n_victims: int = 1
     last_seen: Cell | None = None
     home_cell: Cell | None = None                 # base camp; default: bottom-left corner
-    terrain: Any = None                           # geo.osm.Terrain from a real map, or None (synthetic)
+    terrain: Any = None                           # geo.osm.Terrain from a real map, or None (generated)
     geo: Any = None                               # geo.frame.GeoFrame: metres <-> lat/lon, or None
     basemap: Any = None                           # map image (H x W x 3 uint8) covering the area, or None
     place: str = ""                               # name of the real place, if any

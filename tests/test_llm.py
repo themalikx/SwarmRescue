@@ -4,7 +4,10 @@ import pytest
 from agent_framework import Agent, tool
 
 from swarm_rescue.config import LLMSettings
-from swarm_rescue.llm.clients import VLMChecker, _parse_verdict, make_chat_client
+from swarm_rescue.llm.clients import _parse_verdict, make_chat_client
+
+from standins import ScriptedVLM
+from standins.model import MockChatClient
 
 
 @tool
@@ -19,15 +22,15 @@ def policy(turn):
     return f"result {turn.called('double')[0]}"
 
 
-def test_mock_client_drives_real_tool_calls():
-    agent = Agent(make_chat_client(LLMSettings(), policy), "test", tools=[double])
+def test_scripted_client_drives_real_tool_calls():
+    agent = Agent(MockChatClient(policy), "test", tools=[double])
     r = asyncio.run(agent.run('please double {"x": 21}'))
     assert r.text == "result 42"
 
 
-def test_openai_backend_requires_settings():
-    with pytest.raises(ValueError):
-        make_chat_client(LLMSettings(backend="openai"))
+def test_the_real_client_requires_settings():
+    with pytest.raises(ValueError, match="LLM_API_KEY"):
+        make_chat_client(LLMSettings())
 
 
 def test_parse_verdict_handles_json_and_prose():
@@ -36,7 +39,7 @@ def test_parse_verdict_handles_json_and_prose():
     assert _parse_verdict("Yes, a person is visible.", "m").person
 
 
-def test_mock_vlm_is_mostly_right():
-    vlm = VLMChecker(LLMSettings(), seed=1)
-    right = sum(asyncio.run(vlm.check(b"", truth_victim=0)).person for _ in range(200))
+def test_scripted_vlm_is_mostly_right():
+    vlm = ScriptedVLM(LLMSettings(), seed=1)
+    right = sum(vlm.verdict(0).person for _ in range(200))
     assert 150 < right < 195

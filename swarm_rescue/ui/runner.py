@@ -26,13 +26,13 @@ from .map_view import draw_map
 
 
 class MissionRunner:
-    def __init__(self, settings: Settings, run_dir=None, detector: str = "simulated", images=None, area=None,
+    def __init__(self, settings: Settings, run_dir=None, images=None, area=None,
                  live: bool = True):
         self.mission = Mission(settings, approver=DashboardApprover(), run_dir=run_dir,
-                               detector=detector, images=images, area=area)
+                               images=images, area=area)
         self.area = area
-        self.detector = detector
-        self.images_name = getattr(self.mission.sim.sensor, "scene_name", "synthetic")
+        self.detector = self.mission.sim.sensor.detector_name
+        self.images_name = self.mission.sim.sensor.scene_name
         self.speed = 2.0               # steps per second (upper bound)
         # drones keep flying while the AI thinks (False: the mission clock waits for the models).
         # Fixed per mission: the model clients stay on one thread for the whole mission.
@@ -79,6 +79,10 @@ class MissionRunner:
     def stop(self) -> None:
         self._stop = True
 
+    @property
+    def stopped(self) -> bool:
+        return self._stop
+
     # ------------------------------------------------------------ mission thread
     def _loop(self) -> None:
         loop = asyncio.new_event_loop()
@@ -103,6 +107,9 @@ class MissionRunner:
                     loop.run_until_complete(run(on_step=self._paced(t0)))
                     self.step_seconds = time.perf_counter() - t0
                     stepped = True
+                elif self.mission.done and self.mission.wind_down():     # also when the mission was paused
+                    self.step_seconds = time.perf_counter() - t0
+                    stepped = True              # drones flying back to base after the end
                 if stepped or self._refresh:
                     self._refresh = False
                     self.snapshot = self._build_snapshot()
@@ -181,6 +188,8 @@ class MissionRunner:
             "drones": [{**d, **st.latlon(d["x_m"], d["y_m"])} for d in st.drone_status()],
             "phase": m.phase,
             "end_reason": m.end_reason,
+            "ai_down": dict(m.ai_down) if m.ai_down and not m.done else None,
+            "unchecked": len(st.by_status("new")),
             "summary": self._summary() if m.done else None,
             "waiting": len(st.pending_approvals()),
             "transcript": list(m.transcript[-15:]),

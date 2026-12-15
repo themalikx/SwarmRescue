@@ -6,7 +6,7 @@ from PIL import Image
 
 from swarm_rescue.vision.dataset import load_dataset
 
-MODEL = Path(__file__).resolve().parent.parent / "models" / "yolo11n.onnx"
+MODEL = Path(__file__).resolve().parent.parent / "models" / "heridal_yolo11n.onnx"
 
 
 def test_loads_voc_and_yolo_labels(tmp_path):
@@ -30,23 +30,19 @@ def test_missing_dataset_has_a_helpful_error(tmp_path):
         load_dataset(tmp_path / "nope")
 
 
-def test_default_model_is_fine_tuned_with_stock_fallback(tmp_path, monkeypatch):
-    from swarm_rescue.vision import onnx_detector as od
-    tuned, stock = tmp_path / "tuned.onnx", tmp_path / "stock.onnx"
-    monkeypatch.setattr(od, "FINETUNED_MODEL", tuned)
-    monkeypatch.setattr(od, "STOCK_MODEL", stock)
-    assert od.default_model() == stock          # not trained yet (e.g. a fresh clone)
-    tuned.write_bytes(b"")
-    assert od.default_model() == tuned
+def test_a_missing_model_has_a_helpful_error(tmp_path):
+    from swarm_rescue.vision.onnx_detector import OnnxYoloDetector
+    with pytest.raises(FileNotFoundError, match="models/README.md"):
+        OnnxYoloDetector(tmp_path / "nope.onnx")
 
 
-@pytest.mark.skipif(not MODEL.exists(), reason="models/yolo11n.onnx not present (see models/README.md)")
-def test_onnx_stock_kind_loads_the_stock_model():
+@pytest.mark.skipif(not MODEL.exists(), reason="trained model not present (see models/README.md)")
+def test_the_default_detector_is_the_trained_model():
     from swarm_rescue.vision.detector import make_detector
-    assert make_detector("onnx-stock").model_path == MODEL
+    assert make_detector().model_path == MODEL
 
 
-@pytest.mark.skipif(not MODEL.exists(), reason="models/yolo11n.onnx not present (see models/README.md)")
+@pytest.mark.skipif(not MODEL.exists(), reason="trained model not present (see models/README.md)")
 def test_onnx_detector_runs_tiled_and_resized():
     from swarm_rescue.vision.onnx_detector import OnnxYoloDetector
     img = np.full((1200, 1600, 3), 90, np.uint8)

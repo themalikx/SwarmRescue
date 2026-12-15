@@ -1,25 +1,14 @@
 # Evaluation results
 
-Model backend: **mock**. Detector: simulated sensor model on synthetic images (replace with real images and `--detector yolo` for measured recall).
+AI models on Lehmus: **Qwen3.8-Flash-Next-NVFP4 (agents), jwwqblcgkizlhxjjbkcp (vision)**. Detector: YOLO11n trained on HERIDAL, on the HERIDAL test photos (not used for training).
 
-## Experiment A: edge vs stream (60 m)
+## Experiment A: edge vs stream
 
-| config                        |   person_px |   recall |   false_alarms_per_frame |   kb_per_frame |   kb_per_minute |
-|:------------------------------|------------:|---------:|-------------------------:|---------------:|----------------:|
-| edge (tiled nano, full frame) |        23.8 |    0.809 |                    0.12  |           0.9  |             8.7 |
-| stream high (1280 px, q50)    |         7.6 |    0.245 |                    0.167 |          40.28 |           386.7 |
-| stream mid (960 px, q25)      |         5.7 |    0.073 |                    0.16  |          18.29 |           175.6 |
-| stream low (640 px, q10)      |         3.8 |    0.009 |                    0.183 |           6.41 |            61.5 |
+| config                         |   photos |   people |   recall |   false_alarms_per_photo |   kb_per_photo |   kb_per_minute |
+|:-------------------------------|---------:|---------:|---------:|-------------------------:|---------------:|----------------:|
+| edge (full photo on the drone) |      101 |      337 |    0.896 |                    1     |           48.5 |           465.4 |
+| stream high (1280 px, q50)     |      101 |      337 |    0.258 |                    0.297 |          171.4 |          1645.4 |
+| stream mid (960 px, q25)       |      101 |      337 |    0.22  |                    1.04  |           60.8 |           583.6 |
+| stream low (640 px, q10)       |      101 |      337 |    0.05  |                    2.683 |           13.9 |           133.2 |
 
 ![](experiment_a.png)
-
-## Experiment B: agent re-planning vs fixed grid plan
-
-| arm    |   scenarios | found   |   median minutes to find | 25-75% range   |   mean coverage |   model calls (mean) |   VLM calls (mean) |   false approvals |   unsafe commands blocked |
-|:-------|------------:|:--------|-------------------------:|:---------------|----------------:|---------------------:|-------------------:|------------------:|--------------------------:|
-| agents |          30 | 80%     |                     21.5 | 7.6-65.1       |            0.58 |                  254 |                 59 |                 0 |                        39 |
-| fixed  |          30 | 80%     |                     24.2 | 13.0-73.2      |            0.75 |                    0 |                 93 |                 0 |                         0 |
-
-Not-found scenarios are counted as 120 min in the medians.
-
-![](experiment_b.png)

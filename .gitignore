@@ -17,6 +17,8 @@ data/heridal/
 data/cache/
 *.pt
 *.onnx
+# the trained detector is needed to run the program, so it is in git
+!models/heridal_yolo11n.onnx
 data/*/
 !data/sample_images/
 

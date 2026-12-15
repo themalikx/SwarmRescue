@@ -93,3 +93,34 @@ def test_without_the_option_a_false_alarm_does_not_end_the_search():
     m.state.decide(false[0], True)
     _ticks(m, 2)
     assert not m.done
+
+
+def _home(m, d):
+    return d.distance_to(*d.home) < 1
+
+
+def test_after_ending_the_drones_fly_back_to_base_and_the_result_stays_fixed():
+    m = _until_pending()
+    m.end()
+    t_end = m.result().t_end_min
+    assert not all(_home(m, d) for d in m.sim.drones.values())       # still out when it ends
+    for _ in range(200):
+        if not m.wind_down():
+            break
+    assert all(_home(m, d) for d in m.sim.drones.values())
+    assert m.phase == "ended" and m.result().t_end_min == t_end
+
+
+def test_after_an_approval_ends_the_search_the_marker_stays_and_the_rest_go_home():
+    m = _until_pending(end_on_approval=True)
+    sid = m.state.pending_approvals()[0]
+    m.state.decide(sid, True)
+    _ticks(m, 1)
+    assert m.done
+    marker = watcher_of(m.state, sid)
+    for _ in range(200):
+        if not m.wind_down():
+            break
+    others = [d for d in m.sim.drones.values() if d.did != marker]
+    assert all(_home(m, d) for d in others)
+    assert marker is None or m.sim.drones[marker].status.value != "returning"   # stays for the rescuers

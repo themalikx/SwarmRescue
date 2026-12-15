@@ -28,3 +28,8 @@ streamlit-folium>=0.22
 
 # Optional: real YOLO detection (large download). Install with:
 #   pip install -r requirements-yolo.txt
+
+# tracing to the AI Toolkit trace viewer in VS Code (optional)
+opentelemetry-sdk>=1.46
+opentelemetry-exporter-otlp-proto-grpc>=1.46
+opentelemetry-instrumentation-logging

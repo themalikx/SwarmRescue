@@ -1,10 +1,10 @@
-"""Run the experiments from the plan and save tables and charts.
+"""Run experiments A and B and save tables and charts.
 
-    python eval/run_eval.py                 # both experiments, 30 seeds for B
-    python eval/run_eval.py --only a
-    python eval/run_eval.py --only b --seeds 10
+    python eval/run_eval.py --only a           # detector on the HERIDAL test photos (all 101: 20 min or more; no AI calls)
+    python eval/run_eval.py --only b --seeds 5 # agents vs fixed plan with the Lehmus models (VPN on, slow)
 
-Outputs go to eval/results/: CSV tables, PNG charts and summary.md.
+Both use the HERIDAL-trained detector. Experiment B can be stopped and started again: finished
+missions are kept. Outputs go to eval/results/: CSV tables, PNG charts and summary.md.
 """
 
 from __future__ import annotations
@@ -26,10 +26,12 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
-from eval.experiment_a import evaluate, make_frames  # noqa: E402
+from eval.experiment_a import evaluate, load_frames  # noqa: E402
 from swarm_rescue.config import MissionSettings, Settings, load_settings  # noqa: E402
 from swarm_rescue.mission.baseline import FixedPlanMission  # noqa: E402
 from swarm_rescue.mission.orchestrator import Mission  # noqa: E402
+from swarm_rescue.vision.detector import make_detector  # noqa: E402
+from swarm_rescue.vision.scene import DEFAULT_PHOTOS  # noqa: E402
 
 OUT = ROOT / "eval" / "results"
 BLUE, ORANGE, GRAY, INK = "#257de0", "#f47230", "#b3b3b3", "#191919"
@@ -37,48 +39,29 @@ plt.rcParams.update({"axes.spines.top": False, "axes.spines.right": False, "axes
                      "grid.color": "#ebebeb", "axes.axisbelow": True, "font.size": 9})
 
 
-def experiment_a(n_frames: int) -> pd.DataFrame:
-    frames = make_frames(n_frames, seed=11)
-    rows = []
-    for alt in (40, 60, 90):
-        for r in evaluate(frames, altitude=alt, seed=alt):
-            rows.append({"altitude_m": alt, **r})
-    df = pd.DataFrame(rows)
+def experiment_a(limit: int | None) -> pd.DataFrame:
+    df = pd.DataFrame(evaluate(load_frames(DEFAULT_PHOTOS, limit), make_detector()))
     df.to_csv(OUT / "experiment_a.csv", index=False)
-
-    d60 = df[df.altitude_m == 60]
     fig, axes = plt.subplots(1, 2, figsize=(10, 3.6))
-    names = [c.replace(" (", "\n(") for c in d60.config]
-    colors = [BLUE] + [ORANGE] * (len(d60) - 1)
-    axes[0].barh(names, d60.recall, color=colors)
-    axes[0].set_xlim(0, 1)
-    axes[0].set_title("Share of people detected (60 m)", loc="left", fontsize=10)
+    names = [c.replace(" (", "\n(") for c in df.config]
+    colors = [BLUE] + [ORANGE] * (len(df) - 1)
+    axes[0].barh(names, df.recall, color=colors)
+    axes[0].set_xlim(0, 1.08)
+    axes[0].set_title("Share of people detected", loc="left", fontsize=10)
     axes[0].invert_yaxis()
-    for i, v in enumerate(d60.recall):
+    for i, v in enumerate(df.recall):
         axes[0].text(v + 0.01, i, f"{v:.0%}", va="center", fontsize=8)
-    axes[1].barh(names, d60.kb_per_minute, color=colors)
-    axes[1].set_xscale("log")
-    axes[1].set_title("Data over the radio per drone (KB per minute, log scale)", loc="left", fontsize=10)
+    axes[1].barh(names, df.kb_per_minute, color=colors)
+    axes[1].set_xlim(0, df.kb_per_minute.max() * 1.15)
+    axes[1].set_title("Data over the radio per drone (KB per minute)", loc="left", fontsize=10)
     axes[1].invert_yaxis()
     axes[1].set_yticklabels([])
-    for i, v in enumerate(d60.kb_per_minute):
-        axes[1].text(v * 1.08, i, f"{v:,.0f}", va="center", fontsize=8)
-    fig.suptitle("Experiment A: detect on the drone vs on compressed video", x=0.01, ha="left", fontsize=11, weight="bold")
+    for i, v in enumerate(df.kb_per_minute):
+        axes[1].text(v + df.kb_per_minute.max() * 0.01, i, f"{v:,.0f}", va="center", fontsize=8)
+    fig.suptitle("Experiment A: detect on the drone vs on compressed video (HERIDAL test photos)", x=0.01, ha="left",
+                 fontsize=11, weight="bold")
     fig.tight_layout()
     fig.savefig(OUT / "experiment_a.png", dpi=150)
-    plt.close(fig)
-
-    fig, ax = plt.subplots(figsize=(6.5, 3.4))
-    for cfg, col in zip(df.config.unique(), [BLUE, "#f9a46f", ORANGE, "#b34d17"]):
-        sub = df[df.config == cfg]
-        ax.plot(sub.altitude_m, sub.recall, marker="o", color=col, lw=2, label=cfg)
-    ax.set_xlabel("Flight altitude (m)")
-    ax.set_ylabel("Recall")
-    ax.set_ylim(0, 1)
-    ax.legend(fontsize=7.5, frameon=False)
-    ax.set_title("Recall by altitude", loc="left", fontsize=10, weight="bold")
-    fig.tight_layout()
-    fig.savefig(OUT / "experiment_a_altitude.png", dpi=150)
     plt.close(fig)
     return df
 
@@ -88,6 +71,8 @@ async def _one(kind: str, seed: int, base: Settings, minutes: float) -> dict:
     m = Mission(s) if kind == "agents" else FixedPlanMission(s)
     t0 = time.perf_counter()
     r = await m.run()
+    if getattr(m, "ended_by", None):
+        sys.exit(f"Stopped, this mission is not counted: {m.end_reason}")
     d = asdict(r)
     d.pop("extra")
     found = d.pop("found_t_min")
@@ -154,13 +139,12 @@ def experiment_b(seeds: int, minutes: float, budget_s: float | None = None, fres
     return df
 
 
-def summary(a: pd.DataFrame | None, b: pd.DataFrame | None, backend: str, minutes: float) -> str:
+def summary(a: pd.DataFrame | None, b: pd.DataFrame | None, models: str, minutes: float) -> str:
     lines = ["# Evaluation results", "",
-             f"Model backend: **{backend}**. Detector: simulated sensor model on synthetic images "
-             "(replace with real images and `--detector yolo` for measured recall).", ""]
+             f"AI models on Lehmus: **{models}**. Detector: YOLO11n trained on HERIDAL, on the HERIDAL "
+             "test photos (not used for training).", ""]
     if a is not None:
-        lines += ["## Experiment A: edge vs stream (60 m)", "", a[a.altitude_m == 60].drop(columns="altitude_m")
-                  .to_markdown(index=False), "", "![](experiment_a.png)", ""]
+        lines += ["## Experiment A: edge vs stream", "", a.to_markdown(index=False), "", "![](experiment_a.png)", ""]
     if b is not None:
         g = b.groupby("arm")
         t = b.assign(t=b.time_to_find_min.fillna(minutes)).groupby("arm").t
@@ -183,8 +167,8 @@ def summary(a: pd.DataFrame | None, b: pd.DataFrame | None, backend: str, minute
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--only", choices=["a", "b"])
-    ap.add_argument("--seeds", type=int, default=30)
-    ap.add_argument("--frames", type=int, default=300)
+    ap.add_argument("--seeds", type=int, default=5)
+    ap.add_argument("--photos", type=int, default=None, help="experiment A: only the first N photos")
     ap.add_argument("--minutes", type=float, default=120)
     ap.add_argument("--budget-s", type=float, default=None, help="stop after this many seconds; rerun to resume")
     ap.add_argument("--fresh", action="store_true", help="discard saved experiment B runs")
@@ -193,8 +177,8 @@ def main() -> None:
     a = b = None
     if args.only in (None, "a"):
         print("Experiment A ...", flush=True)
-        a = experiment_a(args.frames)
-        print(a[a.altitude_m == 60].to_string(index=False))
+        a = experiment_a(args.photos)
+        print(a.to_string(index=False))
     if args.only in (None, "b"):
         print(f"Experiment B ({args.seeds} seeds) ...", flush=True)
         b = experiment_b(args.seeds, args.minutes, args.budget_s, args.fresh)
@@ -202,7 +186,11 @@ def main() -> None:
             return
     if a is None and (OUT / "experiment_a.csv").exists():
         a = pd.read_csv(OUT / "experiment_a.csv")
-    (OUT / "summary.md").write_text(summary(a, b, load_settings().llm.backend, args.minutes))
+    if b is None and (OUT / "experiment_b.csv").exists():
+        b = pd.read_csv(OUT / "experiment_b.csv")
+    llm = load_settings().llm
+    (OUT / "summary.md").write_text(summary(a, b, f"{llm.model} (agents), {llm.vlm_model} (vision)", args.minutes),
+                                    encoding="utf-8")
     print(f"saved results to {OUT}")
 
 

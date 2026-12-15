@@ -1,8 +1,7 @@
 """Create chat clients for the agents and run vision-language checks on crops.
 
-backend "mock"   -> MockChatClient (offline, scripted policies)
-backend "openai" -> Agent Framework OpenAI client pointed at Lehmus or any
-                    OpenAI-compatible server (Responses or Chat Completions API)
+The clients talk to Lehmus, the university's OpenAI-compatible AI server
+(Chat Completions or Responses API).
 """
 
 from __future__ import annotations
@@ -13,26 +12,23 @@ import json
 import re
 from dataclasses import dataclass
 
-import numpy as np
-
 from ..config import LLMSettings
-from .mock import MockChatClient, Policy
+from ..tracing import span
 
 
-def make_chat_client(llm: LLMSettings, mock_policy: Policy | None = None):
-    if llm.backend == "mock":
-        if mock_policy is None:
-            raise ValueError("mock backend needs a policy")
-        return MockChatClient(mock_policy)
-    if llm.backend == "openai":
-        if not llm.base_url or not llm.api_key:
-            raise ValueError("Set LLM_BASE_URL and LLM_API_KEY in .env for the openai backend")
-        if llm.api_style == "chat":
-            from agent_framework.openai import OpenAIChatCompletionClient
-            return OpenAIChatCompletionClient(llm.model, api_key=llm.api_key, base_url=llm.base_url)
-        from agent_framework.openai import OpenAIChatClient
-        return OpenAIChatClient(llm.model, api_key=llm.api_key, base_url=llm.base_url)
-    raise ValueError(f"unknown LLM_BACKEND {llm.backend!r}")
+def _check(llm: LLMSettings) -> None:
+    if llm.missing():
+        raise ValueError(f"Set {', '.join(llm.missing())} in .env (see .env.example)")
+
+
+def make_chat_client(llm: LLMSettings):
+    """The agents' language model, as an Agent Framework chat client."""
+    _check(llm)
+    if llm.api_style == "chat":
+        from agent_framework.openai import OpenAIChatCompletionClient
+        return OpenAIChatCompletionClient(llm.model, api_key=llm.api_key, base_url=llm.base_url)
+    from agent_framework.openai import OpenAIChatClient
+    return OpenAIChatClient(llm.model, api_key=llm.api_key, base_url=llm.base_url)
 
 
 # ---------------------------------------------------------------- VLM check
@@ -93,31 +89,36 @@ def _parse_verdict(text: str, model: str) -> VLMVerdict:
 class VLMChecker:
     """Second look at a crop. Never deletes a sighting; it only scores it."""
 
-    def __init__(self, llm: LLMSettings, seed: int = 0):
+    def __init__(self, llm: LLMSettings):
+        _check(llm)
         self.llm = llm
         self.calls = 0
         self.seconds = 0.0          # total time waiting for the vision model
-        self._rng = np.random.default_rng(seed)
-        self._client = None
-        if llm.backend == "openai":
-            from openai import AsyncOpenAI
-            self._client = AsyncOpenAI(api_key=llm.api_key, base_url=llm.base_url, timeout=llm.timeout)
+        from openai import AsyncOpenAI
+        self._client = AsyncOpenAI(api_key=llm.api_key, base_url=llm.base_url, timeout=llm.timeout)
 
-    async def check(self, crop_jpeg: bytes, truth_victim: int | None = None, description: str = "") -> VLMVerdict:
+    async def check(self, crop_jpeg: bytes, description: str = "") -> VLMVerdict:
         t0 = time.perf_counter()
-        try:
-            return await self._check(crop_jpeg, truth_victim, description)
-        finally:
-            self.seconds += time.perf_counter() - t0
+        with span("vision model check", **{"gen_ai.request.model": self.llm.vlm_model,
+                                           "swarm.person_description": description}) as sp:
+            try:
+                v = await self._check(crop_jpeg, description)
+                if sp is not None:
+                    sp.set_attribute("swarm.verdict.person", v.person)
+                    sp.set_attribute("swarm.verdict.confidence", v.confidence)
+                    sp.set_attribute("swarm.verdict.reason", v.reason[:300])
+                    if v.match:
+                        sp.set_attribute("swarm.verdict.match", v.match)
+                return v
+            finally:
+                self.seconds += time.perf_counter() - t0
 
     @property
     def avg_seconds(self) -> float:
         return self.seconds / self.calls if self.calls else 0.0
 
-    async def _check(self, crop_jpeg: bytes, truth_victim: int | None = None, description: str = "") -> VLMVerdict:
+    async def _check(self, crop_jpeg: bytes, description: str = "") -> VLMVerdict:
         self.calls += 1
-        if self._client is None:
-            return self._mock(truth_victim, description)
         prompt = vlm_prompt(description)
         url = "data:image/jpeg;base64," + base64.b64encode(crop_jpeg).decode()
         if self.llm.api_style == "chat":
@@ -133,17 +134,3 @@ class VLMChecker:
                                                     {"type": "input_image", "image_url": url}]}])
             text = r.output_text
         return _parse_verdict(text, self.llm.vlm_model)
-
-    def _mock(self, truth_victim: int | None, description: str = "") -> VLMVerdict:
-        """Offline stand-in: right about 85% of the time (uses evaluation ground truth).
-        With a description it says "yes" for most real victims and "unclear" otherwise."""
-        correct = self._rng.random() < 0.85
-        person = (truth_victim is not None) == correct
-        conf = float(np.clip(self._rng.normal(0.8 if correct else 0.55, 0.1), 0.05, 0.99))
-        reason = "human shape with head and clothing colour" if person else "looks like a rock, log or shadow"
-        match = None
-        if description:
-            match = "unclear"
-            if person:
-                match = "yes" if (truth_victim is not None and self._rng.random() < 0.7) else "unclear"
-        return VLMVerdict(person, conf, reason + " (mock VLM)", "mock-vlm", match)

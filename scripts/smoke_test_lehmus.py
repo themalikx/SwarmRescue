@@ -1,12 +1,12 @@
 """Day-1 smoke test: does the model server work for everything SwarmRescue needs?
 
-Run after filling in .env (LLM_BACKEND=openai, URL, key, models) with the VPN on:
+Run after filling in .env (URL, key, models) with the VPN on:
     python scripts/smoke_test_lehmus.py
 
 Checks, in order:
   1. a plain text reply
   2. an Agent Framework agent that calls a tool
-  3. a vision question about an image crop
+  3. a vision question about a HERIDAL photo of a person
 """
 
 from __future__ import annotations
@@ -23,7 +23,9 @@ from agent_framework import Agent, tool  # noqa: E402
 from swarm_rescue.config import load_settings  # noqa: E402
 from swarm_rescue.llm.clients import VLMChecker, make_chat_client  # noqa: E402
 from swarm_rescue.vision.crops import crop_with_context, jpeg_bytes  # noqa: E402
-from swarm_rescue.vision.synthetic import render_cell  # noqa: E402
+from swarm_rescue.vision.dataset import load_dataset  # noqa: E402
+from swarm_rescue.vision.frame import Box  # noqa: E402
+from swarm_rescue.vision.scene import DEFAULT_PHOTOS  # noqa: E402
 
 
 @tool
@@ -32,18 +34,11 @@ def get_battery(drone_id: int) -> str:
     return f"drone {drone_id} battery is 73%"
 
 
-def mock_policy(turn):
-    if "battery" in turn.task and not turn.called("get_battery"):
-        return [("get_battery", {"drone_id": 2})]
-    res = turn.called("get_battery")
-    return f"The answer: {res[0]}" if res else "Hello from the mock model."
-
-
 async def main() -> int:
     s = load_settings()
-    print(f"backend={s.llm.backend} style={s.llm.api_style} model={s.llm.model} vlm={s.llm.vlm_model}")
+    print(f"style={s.llm.api_style} model={s.llm.model} vlm={s.llm.vlm_model}")
     ok = True
-    client = make_chat_client(s.llm, mock_policy)
+    client = make_chat_client(s.llm)
 
     t = time.perf_counter()
     try:
@@ -66,8 +61,8 @@ async def main() -> int:
 
     t = time.perf_counter()
     try:
-        f = render_cell(3, 0.1, [(0.5, 0.5)], person_px=14)
-        v = await VLMChecker(s.llm).check(jpeg_bytes(crop_with_context(f.image, f.people[0])), truth_victim=0)
+        photo = next(p for p in load_dataset(DEFAULT_PHOTOS) if p.boxes)       # a HERIDAL photo with a person
+        v = await VLMChecker(s.llm).check(jpeg_bytes(crop_with_context(photo.load(), Box(*photo.boxes[0]))))
         print(f"[3] image question OK ({time.perf_counter() - t:.1f}s): person={v.person} "
               f"confidence={v.confidence:.2f} reason={v.reason}")
     except Exception as e:   # noqa: BLE001

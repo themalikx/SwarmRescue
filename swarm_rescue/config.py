@@ -13,13 +13,18 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 @dataclass
 class LLMSettings:
-    backend: str = "mock"          # "mock" or "openai"
     base_url: str | None = None
     api_key: str | None = None
-    api_style: str = "responses"   # "responses" or "chat"
-    model: str = "mock-model"
-    vlm_model: str = "mock-vlm"
+    api_style: str = "chat"        # "chat" or "responses"
+    model: str = ""                # the agents' language model
+    vlm_model: str = ""            # the vision model that checks photos
     timeout: float = 60.0
+
+    def missing(self) -> list[str]:
+        """Names of the .env settings that still have to be filled in."""
+        have = {"LLM_BASE_URL": self.base_url, "LLM_API_KEY": self.api_key,
+                "LLM_MODEL": self.model, "VLM_MODEL": self.vlm_model}
+        return [k for k, v in have.items() if not v or v == "put-your-key-here"]
 
 
 @dataclass
@@ -58,12 +63,11 @@ def load_settings(env_file: str | Path | None = None) -> Settings:
     """Read settings from .env (if present) and the environment."""
     load_dotenv(env_file or PROJECT_ROOT / ".env", override=False)
     llm = LLMSettings(
-        backend=os.getenv("LLM_BACKEND", "mock").strip().lower(),
         base_url=os.getenv("LLM_BASE_URL") or None,
         api_key=os.getenv("LLM_API_KEY") or None,
-        api_style=os.getenv("LLM_API_STYLE", "responses").strip().lower(),
-        model=os.getenv("LLM_MODEL", "mock-model"),
-        vlm_model=os.getenv("VLM_MODEL", os.getenv("LLM_MODEL", "mock-vlm")),
+        api_style=os.getenv("LLM_API_STYLE", "chat").strip().lower(),
+        model=os.getenv("LLM_MODEL", ""),
+        vlm_model=os.getenv("VLM_MODEL", os.getenv("LLM_MODEL", "")),
         timeout=float(os.getenv("LLM_TIMEOUT", "60")),
     )
     return Settings(llm=llm)

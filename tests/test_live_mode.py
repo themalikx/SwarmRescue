@@ -45,7 +45,7 @@ def test_live_mission_finds_the_person_and_sends_messages():
     asyncio.run(go())
     m.close()
     kinds = [row["kind"] for row in m.state.log.rows]
-    assert m.state.by_status("approved"), "the mock team should approve the person"
+    assert m.state.by_status("approved"), "the scripted team should approve the person"
     assert "broadcast" in kinds and "notify_team" in kinds
     assert all(r.vlm is not None for r in m.state.sightings.values() if r.status != "new")
 

@@ -2,7 +2,7 @@
 
 The 30 x 30 grid (1.5 km square with 50 m cells) is placed so the last-seen
 point is at its centre cell. The base camp is wherever the user put it (it
-must be inside the grid), else the south-west corner as in the synthetic world.
+must be inside the grid), else the south-west corner as in the generated world.
 """
 
 from __future__ import annotations

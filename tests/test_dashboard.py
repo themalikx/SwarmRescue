@@ -31,13 +31,10 @@ def test_dashboard_renders_and_runs():
                                 "center": (65.0, 25.5), "zoom": 14}
     at.run()
     assert not at.exception
-    # the first mission may use the real detector on real photos (if trained); test the fast setup
-    next(s for s in at.selectbox if s.label == "Onboard detector").set_value("Simulated (sensor model)").run()
-    next(r for r in at.radio if r.label == "Camera images").set_value("Drawn (synthetic)").run()
     next(b for b in at.button if b.label == "New mission").click().run()
     assert not at.exception
     runner = at.session_state.runner
-    assert runner.detector == "simulated" and runner.images_name == "synthetic"
+    assert not at.selectbox or all(s.label != "Onboard detector" for s in at.selectbox)   # one real setup only
     assert runner.area.name == "Test forest" and runner.mission.sim.world.terrain is not None
     runner.speed = 50
     runner.paused = False
@@ -48,8 +45,8 @@ def test_dashboard_renders_and_runs():
     time.sleep(1.5)
     at.run()
     assert not at.exception
-    assert any(m.label == "Mission time" for m in at.metric)
-    assert any(m.label == "Agent model: avg per call" for m in at.metric)
+    assert any("Searching" in m.value or "Paused" in m.value for m in at.markdown)   # status line
+    assert any(m.label == "Agent model / call" for m in at.metric)
     drones = runner.snapshot["drones"]
     assert drones and all("lat" in d and "lon" in d for d in drones)     # live positions on the real map
     # any sighting's image can be opened from the "Ranked sightings" tab
@@ -86,8 +83,16 @@ def test_dashboard_renders_and_runs():
     time.sleep(0.5)
     at.run()
     assert not at.exception
-    assert any("Mission ended: ended by the human" in w.value for w in list(at.warning) + list(at.success))
+    assert any("Mission ended: ended by the human" in m.value for m in at.markdown)
+    # a page refresh is a new session: it must reconnect to the same mission, not lose it
+    fresh = AppTest.from_file(str(Path(__file__).resolve().parent.parent / "dashboard.py"), default_timeout=60).run()
+    assert not fresh.exception
+    assert fresh.session_state.runner is runner
+    assert any("Mission ended: ended by the human" in m.value for m in fresh.markdown)
     runner.stop()
+    # a stopped mission is not picked up again
+    again = AppTest.from_file(str(Path(__file__).resolve().parent.parent / "dashboard.py"), default_timeout=60).run()
+    assert "runner" not in again.session_state
 
 
 def test_live_view_refreshes_itself():
@@ -96,3 +101,22 @@ def test_live_view_refreshes_itself():
     from pathlib import Path
     src = Path(__file__).resolve().parents[1].joinpath("dashboard.py").read_text(encoding="utf-8")
     assert re.search(r"@st\.fragment\(run_every=[\d.]+\)\ndef live\(", src)
+
+
+def test_drones_fly_home_when_a_paused_mission_is_ended(tmp_path):
+    from swarm_rescue.config import MissionSettings, Settings
+    from swarm_rescue.ui.runner import MissionRunner
+    r = MissionRunner(Settings(mission=MissionSettings(seed=2, max_steps=1440)), run_dir=tmp_path)
+    r.speed, r.paused = 8, False
+    drones = r.mission.sim.drones.values()
+    end = time.time() + 60
+    while time.time() < end and not any(d.distance_to(*d.home) > 200 for d in drones):
+        time.sleep(0.1)
+    r.paused = True                       # the user pauses, then ends the mission
+    time.sleep(1)
+    r.end_mission()
+    end = time.time() + 60
+    while time.time() < end and r.snapshot.get("phase") != "ended":
+        time.sleep(0.1)
+    r.stop()
+    assert r.error is None and all(d.distance_to(*d.home) < 1 for d in drones)

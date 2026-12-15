@@ -1,12 +1,7 @@
-"""Offline stand-in for a language model, so the whole system runs without Lehmus.
+"""A scripted chat client for the tests, so they are repeatable and cost no AI calls.
 
-MockChatClient is a real Agent Framework chat client (it gets the same
-function-calling loop as the OpenAI client). Instead of a neural network it
-asks a small *policy* function what to do next: call some tools, or answer
-with text. Each agent has its own scripted policy (agents/mock_policies.py).
-
-This makes tests and grading reproducible. It is not presented as AI
-reasoning: switch LLM_BACKEND=openai to use a real model.
+It goes through the same Agent Framework function-calling loop as the real client. Instead of a
+language model, a small *policy* function decides what to do next (see policies.py).
 """
 
 from __future__ import annotations
@@ -28,6 +23,7 @@ class Turn:
 
     def __init__(self, messages: list[Message], options: dict):
         self.messages = messages
+        self.instructions = (options or {}).get("instructions") or ""
         self.tool_names = [getattr(t, "name", str(t)) for t in (options or {}).get("tools", []) or []]
 
     @property

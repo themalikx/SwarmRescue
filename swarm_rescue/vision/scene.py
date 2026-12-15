@@ -1,13 +1,11 @@
-"""What a drone's camera sees when it images a map cell.
+"""What a drone's camera sees when it images a map cell: real HERIDAL aerial photos.
 
-* SyntheticScene - drawn placeholder images (default, no data needed)
-* DatasetScene   - real aerial photos (e.g. HERIDAL): a cell with a lost person
-  shows a window cut around one labelled person, an empty cell shows a window
-  with no labelled people. The choice is fixed per cell and visit, so runs are
-  repeatable, and a second visit to a cell gives a different photo.
+A cell with a lost person shows a window cut around one labelled person, an empty cell shows a
+window with no labelled people. The choice is fixed per cell and visit, so runs are repeatable,
+and a second visit to a cell gives a different photo.
 
-Both return (Frame, victims): the frame's people are listed in the same order as
-the victims, which lets evaluation match detections to the real person.
+capture() returns (Frame, victims): the frame's people are listed in the same order as the
+victims, which lets evaluation match detections to the real person.
 """
 
 from __future__ import annotations
@@ -20,24 +18,23 @@ from typing import Protocol
 import numpy as np
 from PIL import Image
 
+from ..config import PROJECT_ROOT
 from ..sim.drone import Drone
 from ..sim.world import Cell, World
 from .camera import Camera
 from .dataset import Sample, load_dataset
-from .synthetic import Box, Frame
+from .frame import Box, Frame
+
+# Photos never used for training: all 101 test photos when they have been downloaded, otherwise the
+# 12 that come with the project (a demo set, see data/README.md).
+FULL_PHOTOS = PROJECT_ROOT / "data" / "heridal" / "testImages"
+SAMPLE_PHOTOS = PROJECT_ROOT / "data" / "sample_images"
+DEFAULT_PHOTOS = FULL_PHOTOS if FULL_PHOTOS.exists() else SAMPLE_PHOTOS
 
 
 class Scene(Protocol):
     name: str
     def capture(self, world: World, drone: Drone, cell: Cell, camera: Camera, visit: int) -> tuple[Frame, list]: ...
-
-
-class SyntheticScene:
-    name = "synthetic"
-
-    def capture(self, world, drone, cell, camera, visit):
-        from .onboard import capture
-        return capture(world, drone, cell, camera, visit)
 
 
 def _inside(b, x0, y0, x1, y1, margin: float = 0.0) -> bool:
@@ -122,8 +119,6 @@ class DatasetScene:
         return Frame(crop, people=people, decoys=[], canopy=float(world.canopy[cell])), victims[:1]
 
 
-def make_scene(images: str | Path | None) -> Scene:
-    """None or "synthetic" -> drawn images; otherwise a dataset folder of real photos."""
-    if images in (None, "", "synthetic"):
-        return SyntheticScene()
-    return DatasetScene(images)
+def make_scene(images: str | Path | None = None) -> Scene:
+    """The photos in a dataset folder (default: HERIDAL test photos, see DEFAULT_PHOTOS)."""
+    return DatasetScene(images or DEFAULT_PHOTOS)

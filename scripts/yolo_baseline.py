@@ -1,13 +1,13 @@
-"""Untrained baseline: how well does a stock YOLO find people in aerial images?
+"""How well does the trained detector find people in the HERIDAL test photos?
 
 Compares two ways of running the same model on full-size drone images:
   * resized - the whole frame shrunk to 640 px (people become a few pixels)
   * tiled   - the frame cut into overlapping 640 px tiles at full resolution
 
-    python scripts/yolo_baseline.py --images data/heridal/testImages --limit 20
+    python scripts/yolo_baseline.py --images data/heridal/testImages --limit 1000
 
-Needs: pip install onnxruntime, and models/yolo11n.onnx (see models/README.md).
-Writes eval/results/yolo_baseline/{results.csv, summary.md, example_*.jpg}.
+Needs models/heridal_yolo11n.onnx (see models/README.md).
+Writes eval/results/yolo_finetuned/{results.csv, summary.md, example_*.jpg}.
 """
 
 from __future__ import annotations
@@ -47,11 +47,11 @@ def match(pred: np.ndarray, gt: list, iou_thr: float) -> tuple[int, int, int]:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--images", type=Path, required=True)
-    ap.add_argument("--model", type=Path, default=ROOT / "models" / "yolo11n.onnx")
+    ap.add_argument("--model", type=Path, default=ROOT / "models" / "heridal_yolo11n.onnx")
     ap.add_argument("--limit", type=int, default=20)
     ap.add_argument("--threshold", type=float, default=0.25)
     ap.add_argument("--iou", type=float, default=0.3)
-    ap.add_argument("--out", type=Path, default=ROOT / "eval" / "results" / "yolo_baseline")
+    ap.add_argument("--out", type=Path, default=ROOT / "eval" / "results" / "yolo_finetuned")
     args = ap.parse_args()
     if not args.model.exists():
         sys.exit(f"Model not found: {args.model}. See models/README.md.")

@@ -1,6 +1,6 @@
 """Function tools for each agent. Every tool works on the shared MissionState.
 
-Tools return JSON strings so both a language model and the mock policies can read them.
+Tools return JSON strings so the language model can read them.
 """
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ from ..sim.world import Cell
 from ..mission.description import match_bonus
 from ..mission.state import MissionState, distance_from_home
 from ..mission.vlm_check import check_sighting
+from .brief import STANDARD_BROADCAST, build_brief, check_broadcast
 from ..mission.watch import start_watch, watcher_of
 
 
@@ -243,50 +244,68 @@ def commander_tools(state: MissionState) -> list:
     return [get_mission_status, request_human_approval]
 
 
-def comms_tools(state: MissionState) -> list:
-    def _approved(sid: int):
-        rec = state.sightings.get(int(sid))
-        if rec is None or rec.status != "approved":
-            return None
-        return rec
+def _approved(state: MissionState, sid: int):
+    rec = state.sightings.get(int(sid))
+    return rec if rec is not None and rec.status == "approved" else None
 
+
+def send_broadcast(state: MissionState, sid: int, text: str) -> str:
+    """Play a checked message to the lost person (approved sightings only)."""
+    rec = _approved(state, sid)
+    if rec is None:
+        return "refused: this sighting has not been approved by the human"
+    did = watcher_of(state, rec.s.sid)
+    if did is None:
+        via = f"drone {rec.s.drone_id}"
+    else:
+        d = state.sim.drones[did]
+        there = math.dist((d.x, d.y), (rec.s.x, rec.s.y)) <= 60
+        via = f"drone {did} ({'circling overhead' if there else 'flying to the spot, plays it on arrival'})"
+    text, changed = check_broadcast(state, rec, text)
+    state.messages.append({"t": state.t, "to": "lost person", "via": via, "sighting_id": rec.s.sid, "text": text})
+    state.record("broadcast", sighting_id=rec.s.sid, text=text, via=via, changed=changed)
+    return f"broadcast via {via}" + (f" ({changed})" if changed else "")
+
+
+def send_brief(state: MissionState, sid: int, note: str = "") -> str:
+    """Send the rescue team the brief, written from facts (approved sightings only)."""
+    rec = _approved(state, sid)
+    if rec is None:
+        return "refused: this sighting has not been approved by the human"
+    msg, dropped = build_brief(state, rec, note)
+    state.messages.append({"t": state.t, "to": "ground team", "via": "radio", "sighting_id": rec.s.sid, "text": msg})
+    state.record("notify_team", sighting_id=rec.s.sid, text=msg, note=note, note_dropped=dropped)
+    dist, bearing = distance_from_home(state, rec.s.x, rec.s.y)
+    return (f"ground team notified: {dist:.0f} m from base, bearing {bearing:.0f} deg"
+            + (f" ({dropped})" if dropped else ""))
+
+
+def send_without_ai(state: MissionState, sid: int) -> None:
+    """The human approved a sighting while the AI is away: code sends the standard message and
+    the fact-based brief, so the rescue does not wait for a model. Skips what was already sent."""
+    sent = {m["to"] for m in state.messages if m["sighting_id"] == sid}
+    if "lost person" not in sent:
+        send_broadcast(state, sid, STANDARD_BROADCAST)
+    if "ground team" not in sent:
+        send_brief(state, sid)
+
+
+def comms_tools(state: MissionState) -> list:
     @tool
     @_locked(state)
     def broadcast_message(sighting_id: int, text: str) -> str:
-        """Play a message through the loudspeaker of the drone nearest the approved sighting."""
-        rec = _approved(sighting_id)
-        if rec is None:
-            return "refused: this sighting has not been approved by the human"
-        did = watcher_of(state, rec.s.sid)
-        if did is None:
-            via = f"drone {rec.s.drone_id}"
-        else:
-            d = state.sim.drones[did]
-            there = math.dist((d.x, d.y), (rec.s.x, rec.s.y)) <= 60
-            via = f"drone {did} ({'circling overhead' if there else 'flying to the spot, plays it on arrival'})"
-        state.messages.append({"t": state.t, "to": "lost person", "via": via, "sighting_id": rec.s.sid, "text": text})
-        state.record("broadcast", sighting_id=rec.s.sid, text=text, via=via)
-        return f"broadcast via {via}"
+        """Play a short, calm message to the lost person through the drone at the approved spot.
+        Do not describe the person or the place: anything not in the mission's facts is replaced
+        by the standard message."""
+        return send_broadcast(state, sighting_id, text)
 
     @tool
     @_locked(state)
-    def notify_ground_team(sighting_id: int, text: str) -> str:
-        """Send the ground rescue team the location of an approved sighting with a short brief."""
-        rec = _approved(sighting_id)
-        if rec is None:
-            return "refused: this sighting has not been approved by the human"
-        dist, bearing = distance_from_home(state, rec.s.x, rec.s.y)
-        ll = state.latlon(rec.s.x, rec.s.y)
-        where = f"lat {ll['lat']:.5f}, lon {ll['lon']:.5f}; " if ll else ""
-        msg = (f"{text} [position {where}x={rec.s.x:.0f} m, y={rec.s.y:.0f} m; {dist:.0f} m from base, "
-               f"bearing {bearing:.0f} deg]")
-        if state.person_description:
-            msg += f' [missing person described as: "{state.person_description}"]'
-        did = watcher_of(state, rec.s.sid)
-        if did is not None:
-            msg += f" [drone {did} is going to circle over the spot as a marker]"
-        state.messages.append({"t": state.t, "to": "ground team", "via": "radio", "sighting_id": rec.s.sid, "text": msg})
-        state.record("notify_team", sighting_id=rec.s.sid, text=msg)
-        return f"ground team notified: {dist:.0f} m from base, bearing {bearing:.0f} deg"
+    def notify_ground_team(sighting_id: int, note: str = "") -> str:
+        """Send the ground rescue team the brief for an approved sighting. The system writes the facts
+        itself (position, terrain, what the vision model saw, the description, the marker drone).
+        `note`: at most one short sentence of practical advice; it must not describe the person or the
+        place, or it is removed."""
+        return send_brief(state, sighting_id, note)
 
     return [broadcast_message, notify_ground_team]

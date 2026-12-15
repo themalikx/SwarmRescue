@@ -7,7 +7,7 @@ from swarm_rescue.mission.orchestrator import build_simulation
 from swarm_rescue.sim.drone import Drone
 from swarm_rescue.sim.world import World
 from swarm_rescue.vision.camera import Camera
-from swarm_rescue.vision.scene import DatasetScene, SyntheticScene, make_scene
+from swarm_rescue.vision.scene import DatasetScene
 
 
 @pytest.fixture
@@ -21,10 +21,6 @@ def tiny_dataset(tmp_path):
                        f"<ymax>{d}</ymax></bndbox></object>" for a, b, c, d in boxes)
         (tmp_path / f"p{i}.xml").write_text(f"<annotation>{objs}</annotation>")
     return tmp_path
-
-
-def test_make_scene_defaults_to_drawn_images():
-    assert isinstance(make_scene(None), SyntheticScene)
 
 
 def test_victim_cell_shows_one_labelled_person_and_empty_cells_none(tiny_dataset):

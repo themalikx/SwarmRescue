@@ -6,7 +6,7 @@ import io
 
 from PIL import Image
 
-from .synthetic import Box
+from .frame import Box
 
 
 def crop_with_context(image: Image.Image, box: Box, context: float = 2.5, min_side: int = 96) -> Image.Image:

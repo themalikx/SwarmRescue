@@ -16,6 +16,7 @@ from ..sim.sectors import grid_sectors, lawnmower
 from .approval import AutoApprover
 from .orchestrator import MissionResult, build_simulation
 from .state import MissionState
+from .vlm_check import check_new_sightings
 
 
 class FixedPlanMission:
@@ -23,7 +24,7 @@ class FixedPlanMission:
         self.settings = settings
         self.sim = build_simulation(settings, mode)
         self.state = MissionState(self.sim)
-        self.vlm = VLMChecker(settings.llm, seed=settings.mission.seed)
+        self.vlm = VLMChecker(settings.llm)
         self.approver = AutoApprover()
         self.step_s, self.steps_per_tick = step_s, steps_per_tick
         self.strips = {i: lawnmower(cells) for i, cells in enumerate(grid_sectors(self.sim.world, len(self.sim.drones)))}
@@ -40,9 +41,7 @@ class FixedPlanMission:
                 self.sim.api.return_home(did)
 
     async def _check_sightings(self) -> None:
-        for rec in self.state.by_status("new"):
-            rec.vlm = await self.vlm.check(rec.s.crop_jpeg, rec.s.truth_victim)
-            rec.status = "checked"
+        await check_new_sightings(self.state, self.vlm)
         for rec in rank_all(self.state):
             if rec.status == "checked" and rec.vlm.person and rec.rank_score >= APPROVAL_THRESHOLD:
                 self.state.request_approval(rec.s.sid, "fixed-plan rule")

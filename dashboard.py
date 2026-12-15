@@ -23,30 +23,43 @@ import pandas as pd
 import streamlit as st
 from PIL import Image
 
-from swarm_rescue.config import PROJECT_ROOT, MissionSettings, load_settings
+from swarm_rescue import setup_check
+from swarm_rescue.config import MissionSettings, load_settings
+from swarm_rescue.mission import ai_link
 from swarm_rescue.ui.runner import MissionRunner
 
 st.set_page_config(page_title="SwarmRescue", layout="wide")
-
-MODELS = PROJECT_ROOT / "models"
-# label -> (detector kind, model file it needs, or None)
-DETECTORS = {
-    "YOLO11n fine-tuned on HERIDAL": ("onnx", MODELS / "heridal_yolo11n.onnx"),
-    "YOLO11n stock (COCO)": ("onnx-stock", MODELS / "yolo11n.onnx"),
-    "Simulated (sensor model)": ("simulated", None),
+st.markdown("""<style>
+[data-testid="stMetricValue"] { font-size: 1.15rem; }
+[data-testid="stMetricLabel"] p { font-size: 0.8rem; }
+[data-testid="stMetric"] { padding: 0; }
+/* less empty space above the page and around the sidebar */
+[data-testid="stMainBlockContainer"] { padding: 2.4rem 2rem 1rem; }
+/* the top bar (Deploy, menu) becomes a small see-through strip in the top-right corner,
+   so it no longer takes a full row above the page */
+[data-testid="stHeader"] { position: fixed; top: 0; right: 0; left: auto; width: 13rem; height: 2.2rem;
+  background: transparent; }
+[data-testid="stHeader"] [data-testid="stToolbar"] { right: 0.6rem; }
+[data-testid="stDecoration"] { display: none; }
+[data-testid="stSidebarHeader"] { height: 2.2rem; padding: 0.4rem 0.8rem 0; }
+[data-testid="stSidebarUserContent"] { padding: 0 0.9rem 0.5rem; }
+/* arrow at the bottom of the sidebar while there is more to scroll;
+   it fades out at the end (browsers without scroll timelines just show it) */
+[data-testid="stSidebarUserContent"]::after {
+  content: "\\2304  more below"; display: block; position: sticky; bottom: 0;
+  margin: 0 -0.9rem; padding: 0.6rem 0 0.3rem; text-align: center;
+  font-size: 0.8rem; color: rgba(250,250,250,0.75); pointer-events: none;
+  background: linear-gradient(to bottom, transparent, var(--sidebar-bg, rgba(38,39,48,0.97)) 55%);
+  opacity: 0; animation: sr-more linear both; animation-timeline: scroll(nearest block);
 }
-DEFAULT_DATASET = "data/heridal/testImages"     # the fine-tuned model never saw these (trained on trainImages)
-REAL_MODELS_DOC = {"onnx": "scripts/train_yolo.py", "onnx-stock": "models/README.md"}
+@keyframes sr-more { 0%, 92% { opacity: 1; } 100% { opacity: 0; } }
+</style>""", unsafe_allow_html=True)
+
 DEFAULT_CENTER = (65.0121, 25.4651)       # Oulu, Finland: where the map opens before a search
 DESCRIPTION_HELP = ("What the search team knows, e.g. 'red jacket, blue backpack, may be lying down'. "
                     "From 60 m only clothing colour, posture and large objects are visible. The vision model "
                     "says whether each person matches; a match ranks a sighting higher, a mismatch never "
                     "hides it.")
-
-
-def available(label: str) -> bool:
-    model = DETECTORS[label][1]
-    return model is None or model.exists()
 
 
 def fmt_ms(ms: float) -> str:
@@ -58,9 +71,9 @@ def fmt_ms(ms: float) -> str:
 
 
 @st.cache_resource(show_spinner="Loading the photo dataset ...")
-def load_scene(folder: str):
-    from swarm_rescue.vision.scene import DatasetScene
-    return DatasetScene(folder)
+def load_scene():
+    from swarm_rescue.vision import scene
+    return scene.make_scene()
 
 
 @st.cache_resource(show_spinner="Loading map data for the area (OpenStreetMap, elevation) ... "
@@ -77,7 +90,25 @@ def find_place(query: str) -> list[dict]:
     return search_place(query)
 
 
-def new_runner(seed: int, drones: int, victims: int, detector: str, images, description: str = "",
+@st.cache_resource
+def mission_store() -> dict:
+    """The running mission lives on the server, not in the browser tab, so a page refresh
+    (which Streamlit treats as a new visitor) reconnects to it instead of orphaning it."""
+    return {"runner": None, "alerted": set()}
+
+
+def attach_mission() -> None:
+    """Put the server's current mission into this page's session (after a refresh too)."""
+    store = mission_store()
+    r = store["runner"]
+    if r is not None and r.stopped:
+        store["runner"] = r = None
+    if r is not None and st.session_state.get("runner") is not r:
+        st.session_state.runner = r
+        st.session_state.alerted = store["alerted"]
+
+
+def new_runner(seed: int, drones: int, victims: int, images, description: str = "",
                batteries: tuple[int, int, float] | None = None, area=None, live: bool = True,
                watch_wait: bool = False, end_on_approve: bool = True) -> MissionRunner:
     s = load_settings()
@@ -88,13 +119,13 @@ def new_runner(seed: int, drones: int, victims: int, detector: str, images, desc
     s.mission.end_on_approval = end_on_approve
     if batteries:
         s.mission.spare_batteries, s.mission.chargers, s.mission.charge_minutes = batteries
-    old = st.session_state.get("runner")
-    if old:
+    store = mission_store()
+    for old in {id(x): x for x in (st.session_state.get("runner"), store["runner"]) if x}.values():
         old.stop()
     r = MissionRunner(s, run_dir=Path("runs") / f"dashboard-{time.strftime('%Y%m%d-%H%M%S')}",
-                      detector=detector, images=images, area=area, live=live)
-    st.session_state.runner = r
-    st.session_state.alerted = set()
+                      images=images, area=area, live=live)
+    st.session_state.runner = store["runner"] = r
+    st.session_state.alerted = store["alerted"] = set()
     return r
 
 
@@ -165,9 +196,10 @@ def area_picker() -> None:
 
 
 # ------------------------------------------------------------------ sidebar
+attach_mission()
 with st.sidebar:
     st.title("SwarmRescue")
-    st.caption(f"Model backend: **{load_settings().llm.backend}** (set LLM_BACKEND in .env)")
+    st.caption(f"AI: **{load_settings().llm.model or 'not set'}** on Lehmus. Detector: **YOLO11n trained on HERIDAL**.")
     st.caption("Pick the search area on the map, then start a mission.")
     seed = st.number_input("Scenario seed", 0, 10_000, 7,
                            help="Fixes where the simulated person really is (their walk from the last-seen point).")
@@ -199,32 +231,7 @@ with st.sidebar:
         st.caption("A landing drone swaps its battery for a charged spare (2 min). With none ready, it waits "
                    "on the pad until a charger finishes one.")
 
-    labels = list(DETECTORS)
-    first_ok = next((i for i, lab in enumerate(labels) if available(lab)), len(labels) - 1)
-    det_label = st.selectbox("Onboard detector", labels, index=first_ok,
-                             help="Fine-tuned: YOLO11n trained on HERIDAL aerial photos (recall 0.90 on the "
-                                  "test photos). Stock: the same model with COCO weights (recall 0.28). Both "
-                                  "run tiled, about 0.3 s per camera frame on a CPU. Simulated: calibrated "
-                                  "sensor model, instant, for drawn images.")
-    detector, model_file = DETECTORS[det_label]
-    problems = []
-    if model_file is not None and not model_file.exists():
-        problems.append(f"models/{model_file.name} is missing (see {REAL_MODELS_DOC[detector]}).")
-
-    img_mode = st.radio("Camera images", ["Drawn (synthetic)", "Real photos (dataset)"],
-                        index=0 if detector == "simulated" else 1,
-                        help="Real photos: each cell the drones image shows a window from a dataset photo; "
-                             "cells with the lost person show a labelled person.")
-    images = None
-    if img_mode.startswith("Real"):
-        folder = st.text_input("Dataset folder", DEFAULT_DATASET)
-        path = (PROJECT_ROOT / folder) if not Path(folder).is_absolute() else Path(folder)
-        if not path.exists():
-            problems.append(f"{folder} not found (see data/README.md).")
-        else:
-            images = str(path)
-    if detector != "simulated" and images is None and not problems:
-        st.caption("Tip: the real detector finds little on drawn images; use real photos with it.")
+    problems = setup_check.problems()
     if not area_state()["last_seen"]:
         problems.append("Pick the last-seen point on the map (search a place or click the map).")
     for p in problems:
@@ -241,18 +248,21 @@ with st.sidebar:
             load_area.clear()           # let the next click try the download again
             st.error("Could not load the map data for this place: " + "; ".join(area.notes) + ".")
         else:
-            new_runner(int(seed), drones, victims, detector, load_scene(images) if images else None,
+            new_runner(int(seed), drones, victims, load_scene(),
                        description, batteries, area, live, watch_wait, end_on_approve)
     runner: MissionRunner | None = st.session_state.get("runner")
     if runner is not None:
-        st.caption(f"This mission: **{runner.area.name}**, **{runner.detector}** detector, "
-                   f"**{runner.images_name}** images, drones "
+        st.caption(f"This mission: **{runner.area.name}**, **{runner.images_name}**, drones "
                    + ("**keep flying** while the AI thinks" if runner.live else "**wait** for the AI")
                    + (f". Terrain: **{runner.area.terrain_source}**" if getattr(runner.area, "terrain_source", "") else "")
                    + ". Changes apply when you click New mission.")
         for note in runner.area.notes:
             st.warning(note)
-        runner.paused = not st.toggle("Run mission", value=not runner.paused, key=f"run-{id(runner)}")
+        def flip_pause() -> None:
+            runner.paused = not runner.paused
+        if not runner.mission.done:              # after the end the drones fly home by themselves
+            st.button("▶ Run mission" if runner.paused else "⏸ Pause", on_click=flip_pause,
+                      key=f"run-{id(runner)}", type="primary" if runner.paused else "secondary")
         runner.speed = st.select_slider(
             "Speed (steps per second, at most)", [0.1, 0.25, 0.5, 1, 2, 4, 8], value=2,
             help="One step is 30 s of mission time: 0.1 = 3x real time, 1 = 30x, 2 = 60x.")
@@ -325,6 +335,9 @@ def review_card(runner: MissionRunner, snap: dict, p: dict, first: bool) -> None
             runner.look_again(sid)
 
 
+MAP_WIDTH_PX = 640      # the live map; small enough to leave room for the review cards
+
+
 def status_banner(snap: dict) -> None:
     """One line saying what is going on; at the end, why it ended and the results."""
     sm = snap.get("summary")
@@ -337,16 +350,18 @@ def status_banner(snap: dict) -> None:
                 f"{sm['coverage']:.0%} of the area searched · {sm['sightings']} sightings · "
                 f"{sm['approved']} approved ({sm['false_approvals']} false alarm(s)) · "
                 f"{sm['llm_calls']} agent calls, {sm['vlm_calls']} image checks")
-        (st.success if sm["found"] else st.warning)(text, icon="🏁")
+        if snap.get("phase") == "returning":
+            text += " · ✈️ drones flying back to base"
+        st.markdown(f":{'green' if sm['found'] else 'orange'}-background[🏁 {text}]")
         return
     waiting = snap.get("waiting", 0)
     state = {"running": "Searching", "paused": "Paused"}.get(snap["status"], snap["status"].capitalize())
     text = (f"**{state}** · {snap['t_min']:.1f} min · {snap['coverage']:.0%} searched · "
-            f"{snap['n_sightings']} sightings")
+            f"{snap['n_sightings']} sightings · found {snap['found']}/{snap['victims']}")
     if waiting:
-        st.error(f"{text} · **{waiting} waiting for your decision** (right)", icon="🚨")
+        st.markdown(f":red-background[🚨 {text} · **{waiting} waiting for your decision** (right)]")
     else:
-        st.info(text + " · nothing waiting for you", icon="🛰️")
+        st.markdown(f":blue-background[🛰️ {text} · nothing waiting for you]")
 
 
 def drone_positions(drones: list[dict]) -> None:
@@ -400,24 +415,24 @@ def live() -> None:
         st.info("Preparing the mission ...")
         return
     status_banner(snap)
-    k = st.columns(6)
-    k[0].metric("Status", snap["status"])
-    k[1].metric("Mission time", f"{snap['t_min']:.1f} min")
-    k[2].metric("Area searched", f"{snap['coverage']:.0%}")
-    k[3].metric("Sightings", snap["n_sightings"])
-    k[4].metric("Model calls", snap["llm_calls"])
-    k[5].metric("Found", f"{snap['found']}/{snap['victims']}")
+    down = snap.get("ai_down")
+    if down:
+        left = max(0.0, ai_link.GIVE_UP_S - down["waited"]) / 60
+        st.warning(f"**AI not available:** {down['why']}. The drones finish their routes, keep taking photos and "
+                   f"then wait at the base. {snap['unchecked']} photo(s) saved for checking. Trying again every "
+                   f"{ai_link.RETRY_S:.0f} s; without the AI the mission ends in {left:.1f} min.")
     t = snap["timing"]
     m = runner.mission
-    g = st.columns(4)
-    g[0].metric("Agent model: avg per call", fmt_ms(t["llm_avg_ms"]),
+    g = st.columns(5)
+    g[0].metric("Model calls", snap["llm_calls"], help="Calls to the agents' language model so far.")
+    g[1].metric("Agent model / call", fmt_ms(t["llm_avg_ms"]),
                 help=f"{t['llm_calls']} calls to the agents' language model ({m.settings.llm.model}).")
-    g[1].metric("Vision model: avg per call", fmt_ms(t["vlm_avg_ms"]),
+    g[2].metric("Vision model / call", fmt_ms(t["vlm_avg_ms"]),
                 help=f"{t['vlm_calls']} image checks by the vision model ({m.settings.llm.vlm_model}).")
-    g[2].metric("Onboard detector: avg per frame", fmt_ms(t["detector_avg_ms"]),
+    g[3].metric("Detector / frame", fmt_ms(t["detector_avg_ms"]),
                 help=f"{t['detector_frames']} camera frames processed by "
                      f"{getattr(m.sim.sensor, 'detector_name', 'the detector')}.")
-    g[3].metric("Last step took", fmt_ms(1000 * snap["step_s"]),
+    g[4].metric("Last step took", fmt_ms(1000 * snap["step_s"]),
                 help="Real time for one 30-second mission step (all drones, detector and model calls).")
 
     bank = snap["bank"]
@@ -435,9 +450,9 @@ def live() -> None:
             alerted.add(p["sid"])
             st.toast(f"Sighting {p['sid']} needs your decision (score {p['rank']:.2f})", icon="🚨")
 
-    left, right = st.columns([3, 2])
+    left, right = st.columns([1, 1], gap="medium")      # map and review side by side, same width
     with left:
-        st.image(snap["map_png"], width="stretch")
+        st.image(snap["map_png"], width=MAP_WIDTH_PX)
         phase = runner.mission.phase if snap["status"] == "running" else None
         meanwhile = ("the drones keep flying meanwhile" if runner.live
                      else "the mission clock waits, so the drones pause")

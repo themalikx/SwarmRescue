@@ -5,31 +5,53 @@ Each drone detects people on board, a vision-language model checks the image cro
 the ground, and a human approves before any message goes to the lost person or the
 rescue team.
 
-Built with the **Microsoft Agent Framework** (Python). Runs fully offline with a mock
-model backend; switch to Lehmus AI (or any OpenAI-compatible endpoint) by editing `.env`.
+Built with the **Microsoft Agent Framework** (Python). The agents and the photo check use models on
+**Lehmus AI** (University of Oulu), and the drones use a YOLO11n detector **trained on HERIDAL**
+photos. There is no offline or demo mode: the program needs both.
+
+![System map: the 15 steps of a mission and who does each one](docs/img/system_map.png)
+
+What you can do in the program, and what happens when something goes wrong, is shown in the
+[scenario map](docs/img/scenarios_map.png).
+
+## What you need
+
+1. Python 3.12 recommended (works on 3.10+)
+2. The university network or VPN, and a Lehmus API key
+
+The trained detector (`models/heridal_yolo11n.onnx`) and 12 sample photos (`data/sample_images/`) come
+with the project, so nothing else has to be downloaded. With the full HERIDAL test set in
+`data/heridal/testImages/` (see `data/README.md`), the program uses those 101 photos instead.
+
+If something is missing, the dashboard and `main.py` say what it is and do not start a mission.
 
 ## Quick start
 
 ```bash
-# Python 3.12 recommended (see .python-version; works on 3.10+)
+git clone https://github.com/themalikx/SwarmRescue.git
+cd SwarmRescue
 python -m venv .venv
 # Windows: .venv\Scripts\activate     macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env        # Windows: copy .env.example .env
-python -m pytest
+cp .env.example .env                     # Windows: copy .env.example .env
+# open .env and put your key in LLM_API_KEY
+python scripts/smoke_test_lehmus.py      # checks the key, the agents' model and the vision model
+streamlit run dashboard.py               # the control room
 ```
 
-## Run a mission
+The unit tests (`python -m pytest`) need no network. They use small stand-ins for the models, which
+live in `tests/standins/` and are not part of the program.
+
+## Run a mission without a human
 
 ```bash
-streamlit run dashboard.py             # the control room: live map, approvals, settings
-python main.py                         # no human: automatic approval (evaluation stand-in), for tests
+python main.py
 python main.py --seed 12 --drones 3 --description "red jacket"
 ```
 
-Humans approve sightings only in the dashboard. `main.py` is for unattended runs and
-experiments. Each run writes `runs/<time>/` with the SQLite mission log, the final map
-and the Commander transcript.
+Humans approve sightings only in the dashboard. `main.py` is for evaluation: a stand-in that knows
+the right answer approves instead. Each run writes `runs/<time>/` with the SQLite mission log, the
+final map and the Commander transcript.
 
 ## Dashboard features
 
@@ -42,9 +64,9 @@ and the Commander transcript.
   about 20 s the terrain is read from the colours of the map picture instead (`geo/picture.py`:
   forest and lakes agree with the map data in 94-100% of squares, trails F1 0.77-0.94). With no
   picture either, the area is treated as uniform medium forest. The dashboard says which source
-  was used. The camera still shows HERIDAL photos or drawn images, not
-  imagery of that place. (`main.py` and the experiments still use a generated forest, so they
-  run offline and stay reproducible.)
+  was used. The camera shows HERIDAL photos, not imagery of that
+  place. (`main.py` and experiment B use a generated forest instead of a real map, so that
+  runs can be compared.)
 * **Person description** (optional, free text). The vision model is also asked whether a
   person *matches* it (from 60 m only clothing colour, posture and large objects are visible).
   A match adds 0.10 to the rank score. A mismatch never lowers or hides a sighting. The
@@ -63,67 +85,62 @@ and the Commander transcript.
   lost person) sends the rescuers and ends the search once the messages are sent; the result
   then says whether it really was the person or a false alarm. Off: the search goes on until
   the real person is approved, the time runs out or the area is searched twice.
-* **End mission.** Ends the search at any time: all drones fly home. A banner then says why
+* **End mission.** Ends the search at any time: all drones fly home, also if the
+  mission was paused. A banner then says why
   the mission ended (person found, time limit, area searched twice, or ended by you) with
   the results. While it runs, the banner shows what is going on and how many sightings wait.
+* **If the AI cannot be reached** (for example the VPN drops), a yellow warning appears. The drones
+  keep searching and taking photos, and the program tries again every 10 s. After 5 min without
+  the AI the drones fly home and the mission ends. Unchecked photos are saved in the run folder.
+* **Refreshing the page** does not stop the mission: the page connects to it again.
 * **Map layers.** Probability lines, drone routes and dismissed sightings can be turned on
   or off.
 * **Batteries at the base.** A limited stock of charged spares (default 8), 4 chargers, and
   40 min to charge a battery fully. A landing drone swaps in 2 min, or waits on the pad if
   no charged battery is ready. All of this can be set in the sidebar.
 
-## Use Lehmus AI instead of the mock
+## Trace every AI and tool call
 
-1. Connect to the university network or VPN.
-2. In `.env` set `LLM_BACKEND=openai`, `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`,
-   `VLM_MODEL` and `LLM_API_STYLE` (`responses` or `chat`).
-3. Check everything works: `python scripts/smoke_test_lehmus.py`
-4. Run `python main.py` or the dashboard as above.
+Set `TRACING=on` in `.env`, then in VS Code open Foundry Toolkit > Tracing > Start Collector and run
+a mission. Every agent, model and tool call is listed with its prompt, reply and duration.
 
-## Real detector (YOLO) and the dataset
+## The detector
 
-The real detector is YOLO11 nano exported to ONNX and run with `onnxruntime` (no PyTorch), with
-tiled inference at full resolution. The default real model is **YOLO11n fine-tuned on HERIDAL**
-(`models/heridal_yolo11n.onnx`); if it has not been trained yet, the stock COCO model is used.
+YOLO11 nano, trained on HERIDAL and run with `onnxruntime` (no PyTorch). Each photo is cut into
+tiles at full resolution, because people are tiny in it.
 
-* Detectors: `--detector onnx` (fine-tuned), `--detector onnx-stock` (stock COCO weights),
-  `--detector simulated` (sensor model; the command-line default, so experiments run without
-  images). The dashboard starts with the fine-tuned model on real photos when both are on disk.
-* Models: see `models/README.md` (not in git).
-* Dataset: see `data/README.md` (HERIDAL goes in `data/heridal/`, not in git).
-* Fine-tune (about 40 min on an RTX 3060 laptop GPU, needs `requirements-yolo.txt`):
+* Train it (about 40 min on an RTX 3060 laptop GPU, needs `requirements-yolo.txt`):
   `python scripts/make_heridal_tiles.py` then `python scripts/train_yolo.py`
-* Evaluate: `python scripts/yolo_baseline.py --images data/heridal/testImages --limit 1000 --model models/heridal_yolo11n.onnx`
+* Evaluate it: `python scripts/yolo_baseline.py --images data/heridal/testImages --limit 1000`
 
 On all 101 HERIDAL test photos (tiled, threshold 0.25):
 
 | model | recall | precision | false alarms per photo |
 |---|---|---|---|
-| stock YOLO11n | 0.276 | 0.628 | 0.54 |
-| fine-tuned on HERIDAL | **0.896** | 0.662 | 1.52 |
+| before training (standard YOLO11n, not used by the program) | 0.276 | 0.628 | 0.54 |
+| **trained on HERIDAL** | **0.896** | 0.662 | 1.52 |
 
 Shrinking the whole photo to 640 px instead of tiling finds almost no one (under 2%) with either model.
 
-```bash
-python main.py --detector onnx --images data/heridal/testImages    # real detector on real photos
-```
-
 ## Experiments
 
+Both use the trained detector. B also calls Lehmus, so it is slow.
+
 ```bash
-python eval/run_eval.py                # experiment A + experiment B with 30 scenarios
-python eval/run_eval.py --only a       # edge vs stream only (fast, no models)
-python eval/run_eval.py --only b --seeds 10
+python eval/run_eval.py --only a              # A: no AI calls
+python eval/run_eval.py --only b --seeds 5    # B: can be stopped and continued
 ```
 
-Results (tables, charts and `summary.md`) are written to `eval/results/`.
+* **A. Edge vs stream:** the detector on full photos on the drone, versus the same detector on
+  compressed video at three quality levels. Bytes are measured by really compressing the photos.
+  On the 101 test photos the drone finds 90% of people, compressed video 5% to 26%. False alarms are
+  1.00 per photo here and 1.52 in the table above because the table counts more strictly: a second
+  box on the same person, or a box that only slightly overlaps a person, is a false alarm there.
+* **B. Agents vs fixed plan:** the same scenarios flown with agent re-planning and with a fixed
+  grid plan that uses the same vision check and approval rule.
 
-* **A. Edge vs stream:** a small tiled detector on full-quality frames versus a larger
-  detector on compressed video at three quality levels. Bandwidth is measured by really
-  compressing frames. Recall comes from the simulated detector's assumed sensor curve until
-  real images are added (then use `--detector yolo`).
-* **B. Agents vs fixed plan:** the same scenarios (same seeds) flown with agent re-planning
-  and with a fixed grid plan that uses the same vision check and approval rule.
+Results are written to `eval/results/`. Experiment A was measured on all 101 test photos.
+The 12 sample photos are an easy demo set, so do not use them for measurements.
 
 ## Project layout
 
@@ -131,13 +148,13 @@ Results (tables, charts and `summary.md`) are written to `eval/results/`.
 swarm_rescue/
   config.py        settings from .env
   sim/             grid world, drones, batteries at the base, radio link, flight API, safety gate
-  vision/          synthetic images, tiling, onboard detector, crops
+  vision/          HERIDAL photos, tiling, the trained detector, crops
   geo/             real places: map frame, place search, map tiles, OpenStreetMap terrain
-  llm/             model clients (mock and OpenAI-compatible)
+  llm/             Lehmus model clients
   agents/          Commander, Dispatcher, Vision Analyst, Comms
   mission/         shared mission state, orchestration, human approval, watch drones, description
   ui/              live map and the dashboard's mission runner
-eval/              experiments A (edge vs stream) and B (agents vs fixed plan)
-scripts/           Lehmus smoke test
-tests/             pytest suite
+eval/              experiments A and B
+scripts/           Lehmus check, detector training and evaluation
+tests/             pytest suite, with stand-ins for the models
 ```

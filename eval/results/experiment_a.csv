@@ -1,13 +1,5 @@
-altitude_m,config,person_px,recall,false_alarms_per_frame,kb_per_frame,kb_per_minute
-40,"edge (tiled nano, full frame)",35.7,0.755,0.073,0.79,7.6
-40,"stream high (1280 px, q50)",11.4,0.391,0.113,40.28,386.7
-40,"stream mid (960 px, q25)",8.6,0.155,0.187,18.29,175.6
-40,"stream low (640 px, q10)",5.7,0.009,0.147,6.41,61.5
-60,"edge (tiled nano, full frame)",23.8,0.809,0.12,0.9,8.7
-60,"stream high (1280 px, q50)",7.6,0.245,0.167,40.28,386.7
-60,"stream mid (960 px, q25)",5.7,0.073,0.16,18.29,175.6
-60,"stream low (640 px, q10)",3.8,0.009,0.183,6.41,61.5
-90,"edge (tiled nano, full frame)",15.9,0.582,0.077,0.68,6.6
-90,"stream high (1280 px, q50)",5.1,0.155,0.133,40.28,386.7
-90,"stream mid (960 px, q25)",3.8,0.073,0.137,18.29,175.6
-90,"stream low (640 px, q10)",2.5,0.009,0.213,6.41,61.5
+config,photos,people,recall,false_alarms_per_photo,kb_per_photo,kb_per_minute
+edge (full photo on the drone),101,337,0.896,1.0,48.5,465.4
+"stream high (1280 px, q50)",101,337,0.258,0.297,171.4,1645.4
+"stream mid (960 px, q25)",101,337,0.22,1.04,60.8,583.6
+"stream low (640 px, q10)",101,337,0.05,2.683,13.9,133.2

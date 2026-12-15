@@ -18,7 +18,7 @@ from ..sim.world import Cell, World
 from .camera import Camera
 from .crops import compress_like_stream, crop_with_context, jpeg_bytes
 from .detector import Detector
-from .synthetic import Frame, render_cell
+from .frame import Frame
 
 
 @dataclass
@@ -32,30 +32,13 @@ class Sighting:
     score: float
     crop_jpeg: bytes
     t: float = 0.0
-    truth_victim: int | None = None   # ground truth for evaluation and the mock VLM only
+    truth_victim: int | None = None   # ground truth for evaluation only
 
 
-def capture(world: World, drone: Drone, cell: Cell, camera: Camera, visit: int = 1) -> tuple[Frame, list]:
-    """Render what the camera sees over `cell`, with people placed where victims are.
-    Each visit gives a new frame (other angle, light and moment), so a second look is a new chance."""
-    cx, cy = world.cell_center(cell)
-    swath = camera.swath_m(drone.altitude)
-    victims = world.victims_in_cell(cell)
-    xy = [(0.5 + (v.x - cx) / swath, 0.5 + (v.y - cy) / (swath * 0.75)) for v in victims]
-    r, c = cell
-    frame = render_cell(seed=world.seed * 100003 + r * 1000 + c + 7919 * (visit - 1), canopy=float(world.canopy[cell]),
-                        people_xy=xy, person_px=6 + 4 * (60 / drone.altitude),
-                        trail=bool(world.trails[cell]), stream=bool(world.streams[cell]))
-    return frame, victims
-
-
-def make_onboard_sensor(detector: Detector, mode: str = "onboard", camera: Camera | None = None,
-                        clock=lambda: 0.0, scene=None):
-    """scene: what the camera sees (vision.scene.SyntheticScene by default, or DatasetScene)."""
+def make_onboard_sensor(detector: Detector, scene, mode: str = "onboard", camera: Camera | None = None,
+                        clock=lambda: 0.0):
+    """scene: what the camera sees (vision.scene.DatasetScene)."""
     camera = camera or Camera()
-    if scene is None:
-        from .scene import SyntheticScene
-        scene = SyntheticScene()
     counter = {"n": 0}
     stats = {"frames": 0, "seconds": 0.0}      # onboard detector timing, shown in the dashboard
     visits: dict[Cell, int] = {}

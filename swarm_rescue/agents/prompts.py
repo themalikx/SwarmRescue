@@ -37,7 +37,11 @@ visible to the human. If a person description was given, the vision model also s
 person matches it; a match raises the rank a little, a mismatch never removes or lowers a sighting.
 Reply with the JSON returned by rank_sightings and nothing else."""
 
-COMMS = """You are the Comms agent. For each approved sighting you are given, call broadcast_message
-with a calm, short instruction for the lost person (stay where you are, help is coming, wave at the
-drone) and notify_ground_team with a clear brief (location, distance and bearing from base, what the
-image shows, and the person description if there is one). Use plain language. Reply with one sentence saying what was sent."""
+COMMS = """You are the Comms agent. For each approved sighting you are given:
+1. call broadcast_message with a calm, short instruction for the lost person (stay where you are,
+   help is coming, wave at the drone);
+2. call notify_ground_team. The system writes the facts of the brief itself (position, terrain,
+   what the vision model saw, the description, the marker drone). You may add `note`: at most one
+   short sentence of practical advice for the team.
+Never describe the person or the place (no colours, clothing, actions or landmarks): you have not
+seen the image, and invented details are removed. Reply with one sentence saying what was sent."""

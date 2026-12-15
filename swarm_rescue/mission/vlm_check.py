@@ -26,7 +26,7 @@ async def check_sighting(state: MissionState, vlm: VLMChecker, rec: SightingReco
         return True
     rec.vlm_attempts += 1
     try:
-        verdict = await vlm.check(rec.s.crop_jpeg, rec.s.truth_victim, state.person_description)
+        verdict = await vlm.check(rec.s.crop_jpeg, state.person_description)
     except Exception as e:   # noqa: BLE001 - a network error must not stop the mission
         state.record("vlm_error", sighting_id=rec.s.sid, attempt=rec.vlm_attempts, error=repr(e)[:200])
         return False

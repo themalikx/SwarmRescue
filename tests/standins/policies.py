@@ -1,4 +1,4 @@
-"""Scripted policies that stand in for a language model in each agent (offline mode).
+"""Scripted policies that stand in for a language model in each agent (tests only).
 
 They follow the same instructions as the prompts in prompts.py, step by step,
 by reading the task and the tool results so far. They are deterministic, which
@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 
-from ..llm.mock import Turn
+from .model import Turn
 
 
 def _obj(x):
@@ -103,7 +103,7 @@ def comms(turn: Turn):
             calls.append(("broadcast_message", {"sighting_id": sid, "text":
                           "This is a rescue drone. Please stay where you are. Help is on the way. "
                           "If you can, wave your arms at the drone."}))
-            calls.append(("notify_ground_team", {"sighting_id": sid, "text":
-                          f"Confirmed sighting {sid}, approved by the incident commander. Person seen from the air."}))
+            calls.append(("notify_ground_team", {"sighting_id": sid, "note":
+                          "Keep radio contact and follow the marker drone for the last part."}))
         return calls
     return f"Messages sent for sightings {sids}."

@@ -15,7 +15,7 @@ from agent_framework import Agent, chat_middleware
 from ..config import LLMSettings
 from ..llm.clients import VLMChecker, make_chat_client
 from ..mission.state import MissionState
-from . import mock_policies, prompts
+from . import prompts
 from .tools import commander_tools, comms_tools, dispatcher_tools, vision_tools
 
 
@@ -37,17 +37,14 @@ def build_team(state: MissionState, llm: LLMSettings, vlm: VLMChecker) -> Team:
         finally:
             state.llm_seconds += time.perf_counter() - t0
 
-    def client(policy):
-        return make_chat_client(llm, policy)
-
     mw = [count_calls]
-    dispatcher = Agent(client(mock_policies.dispatcher), prompts.DISPATCHER, name="dispatcher",
+    dispatcher = Agent(make_chat_client(llm), prompts.DISPATCHER, name="dispatcher",
                        description="Plans sectors and flies drones through the safety gate",
                        tools=dispatcher_tools(state), middleware=mw)
-    vision = Agent(client(mock_policies.vision), prompts.VISION, name="vision_analyst",
+    vision = Agent(make_chat_client(llm), prompts.VISION, name="vision_analyst",
                    description="Checks onboard sightings with a vision model and ranks them",
                    tools=vision_tools(state, vlm), middleware=mw)
-    comms = Agent(client(mock_policies.comms), prompts.COMMS, name="comms",
+    comms = Agent(make_chat_client(llm), prompts.COMMS, name="comms",
                   description="Briefs the lost person and the ground team after human approval",
                   tools=comms_tools(state), middleware=mw)
     sub_agents = [
@@ -58,7 +55,7 @@ def build_team(state: MissionState, llm: LLMSettings, vlm: VLMChecker) -> Team:
         comms.as_tool(name="comms", description=comms.description,
                       arg_description="Which approved sightings to brief"),
     ]
-    commander = Agent(client(mock_policies.commander), prompts.COMMANDER, name="commander",
+    commander = Agent(make_chat_client(llm), prompts.COMMANDER, name="commander",
                       description="Mission supervisor", tools=[*commander_tools(state), *sub_agents],
                       middleware=mw)
     return Team(commander, dispatcher, vision, comms)
