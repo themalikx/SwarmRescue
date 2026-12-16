@@ -64,7 +64,12 @@ async def _check_sighting(state, vlm, rec):
     return await _real_check(state, vlm, rec)
 
 
+async def _always_reachable(self) -> bool:
+    return True      # tests never look at the real AI server (the VPN may be off)
+
+
 def install() -> None:
+    orchestrator.Mission.ai_reachable = _always_reachable
     team.make_chat_client = lambda llm: MockChatClient(scripted_agent)
     orchestrator.VLMChecker = baseline.VLMChecker = ScriptedVLM
     orchestrator.make_detector = SimulatedDetector

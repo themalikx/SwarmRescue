@@ -33,6 +33,12 @@ def test_the_real_client_requires_settings():
         make_chat_client(LLMSettings())
 
 
+def test_parse_verdict_keeps_confidence_between_0_and_1():
+    assert _parse_verdict('{"person": true, "confidence": 85, "reason": "x"}', "m").confidence == 0.85
+    assert _parse_verdict('{"person": false, "confidence": 7000, "reason": "x"}', "m").confidence == 1.0
+    assert _parse_verdict('{"person": true, "confidence": -2, "reason": "x"}', "m").confidence == 0.0
+
+
 def test_parse_verdict_handles_json_and_prose():
     v = _parse_verdict('Sure: {"person": true, "confidence": 0.9, "reason": "red jacket"}', "m")
     assert v.person and v.confidence == 0.9

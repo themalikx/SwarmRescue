@@ -78,7 +78,11 @@ def _parse_verdict(text: str, model: str) -> VLMVerdict:
             match = str(match).strip().lower() if match is not None else None
             if match is not None and match not in ("yes", "no", "unclear"):
                 match = "unclear"
-            return VLMVerdict(bool(d.get("person")), float(d.get("confidence", 0.5)),
+            conf = float(d.get("confidence", 0.5))
+            if 1 < conf <= 100:                       # "85" meant 85 percent
+                conf /= 100
+            conf = min(max(conf, 0.0), 1.0)
+            return VLMVerdict(bool(d.get("person")), conf,
                               str(d.get("reason", ""))[:200], model, match)
         except (ValueError, TypeError):
             pass
