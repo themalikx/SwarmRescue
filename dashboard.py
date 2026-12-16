@@ -192,7 +192,7 @@ def area_picker() -> None:
         st.rerun()
     ls = f"{a['last_seen'][0]:.5f}, {a['last_seen'][1]:.5f}" if a["last_seen"] else "not set (click the map)"
     base = f"{a['base'][0]:.5f}, {a['base'][1]:.5f}" if a["base"] else "south-west corner of the square"
-    st.caption(f"Last seen: **{ls}** · Base camp: **{base}** · The search square is centred on the last-seen "
+    st.caption(f"Last seen: **{ls}** - Base camp: **{base}** - The search square is centred on the last-seen "
                "point. Map data (c) OpenStreetMap contributors; place search by Nominatim; heights by Open-Meteo.")
 
 
@@ -262,7 +262,7 @@ with st.sidebar:
         def flip_pause() -> None:
             runner.paused = not runner.paused
         if not runner.mission.done:              # after the end the drones fly home by themselves
-            st.button("▶ Run mission" if runner.paused else "⏸ Pause", on_click=flip_pause,
+            st.button("Run mission" if runner.paused else "Pause", on_click=flip_pause,
                       key=f"run-{id(runner)}", type="primary" if runner.paused else "secondary")
         runner.speed = st.select_slider(
             "Speed (steps per second, at most)", [0.1, 0.25, 0.5, 1, 2, 4, 8], value=2,
@@ -297,7 +297,7 @@ def review_card(runner: MissionRunner, snap: dict, p: dict, first: bool) -> None
     """One sighting waiting for the human: photo, where it is, what the AI thinks, and the buttons."""
     sid = p["sid"]
     with st.container(border=True):
-        st.markdown(f"**#{sid}** · {p['summary']}")
+        st.markdown(f"**#{sid}** - {p['summary']}")
         a, b = st.columns(2, gap="small")
         a.image(Image.open(io.BytesIO(p["crop"])), caption=f"#{sid}: drone photo (click to enlarge)",
                 width="stretch")
@@ -311,12 +311,12 @@ def review_card(runner: MissionRunner, snap: dict, p: dict, first: bool) -> None
         where = (f"lat {p['latlon']['lat']:.5f}, lon {p['latlon']['lon']:.5f}" if p["latlon"]
                  else f"x={p['x']:.0f} m, y={p['y']:.0f} m")
         waited = snap["t_min"] - p["requested_t"] / 60
-        watch = f" · drone {p['watcher']} is circling over it" if p["watcher"] is not None else ""
-        st.caption(f"Rank {p['rank']:.2f} · onboard score {p['score']:.2f} · drone {p['drone']} · {where} · "
-                   f"⏱ waiting {waited:.1f} min{watch}")
+        watch = f" - drone {p['watcher']} is circling over it" if p["watcher"] is not None else ""
+        st.caption(f"Rank {p['rank']:.2f} - onboard score {p['score']:.2f} - drone {p['drone']} - {where} - "
+                   f"waiting {waited:.1f} min{watch}")
         r = p.get("relook")
         if r:
-            icon = {"flying": "🛫", "done": "📷", "failed": "⚠️"}[r["status"]]
+            icon = {"flying": "Flying:", "done": "Photo taken:", "failed": "Failed:"}[r["status"]]
             st.caption(f"{icon} {r['result']}")
             for n, crop in zip(r["new_sids"], r["crops"]):
                 st.image(Image.open(io.BytesIO(crop)), caption=f"second look: sighting {n}", width=160)
@@ -347,22 +347,22 @@ def status_banner(snap: dict) -> None:
                  else "not found")
         if sm["approved"] and not sm["found"]:
             found += " (the approved sighting was a false alarm)"
-        text = (f"**Mission ended: {sm['reason']}.** Person {found} · {sm['t_min']:.1f} min · "
-                f"{sm['coverage']:.0%} of the area searched · {sm['sightings']} sightings · "
-                f"{sm['approved']} approved ({sm['false_approvals']} false alarm(s)) · "
+        text = (f"**Mission ended: {sm['reason']}.** Person {found} - {sm['t_min']:.1f} min - "
+                f"{sm['coverage']:.0%} of the area searched - {sm['sightings']} sightings - "
+                f"{sm['approved']} approved ({sm['false_approvals']} false alarm(s)) - "
                 f"{sm['llm_calls']} agent calls, {sm['vlm_calls']} image checks")
         if snap.get("phase") == "returning":
-            text += " · ✈️ drones flying back to base"
-        st.markdown(f":{'green' if sm['found'] else 'orange'}-background[🏁 {text}]")
+            text += " - drones flying back to base"
+        st.markdown(f":{'green' if sm['found'] else 'orange'}-background[{text}]")
         return
     waiting = snap.get("waiting", 0)
     state = {"running": "Searching", "paused": "Paused"}.get(snap["status"], snap["status"].capitalize())
-    text = (f"**{state}** · {snap['t_min']:.1f} min · {snap['coverage']:.0%} searched · "
-            f"{snap['n_sightings']} sightings · found {snap['found']}/{snap['victims']}")
+    text = (f"**{state}** - {snap['t_min']:.1f} min - {snap['coverage']:.0%} searched - "
+            f"{snap['n_sightings']} sightings - found {snap['found']}/{snap['victims']}")
     if waiting:
-        st.markdown(f":red-background[🚨 {text} · **{waiting} waiting for your decision** (Mission tab)]")
+        st.markdown(f":red-background[{text} - **{waiting} waiting for your decision** (Mission tab)]")
     else:
-        st.markdown(f":blue-background[🛰️ {text} · nothing waiting for you]")
+        st.markdown(f":blue-background[{text} - nothing waiting for you]")
 
 
 def drone_positions(drones: list[dict]) -> None:
@@ -395,7 +395,7 @@ def sighting_viewer(snap: dict) -> None:
             b.caption(f"Matches the description: **{v['matches_description']}**")
     else:
         b.caption("Not checked by the vision model yet.")
-    b.caption(f"Status: {r['status']} · onboard score {r['onboard_score']:.2f} · drone {r['drone_id']} · "
+    b.caption(f"Status: {r['status']} - onboard score {r['onboard_score']:.2f} - drone {r['drone_id']} - "
               f"x={r['x_m']} m, y={r['y_m']} m")
     if sid in snap.get("labelled", {}):
         b.caption("Test data: " + ("**a labelled person is in this image**" if snap["labelled"][sid]
@@ -422,16 +422,16 @@ def mission_tab(runner: MissionRunner, snap: dict) -> None:
     if bank["charged"] != "unlimited":
         waiting = sum(1 for d in snap["drones"] if d["status"] == "waiting_for_battery")
         nxt = f", next ready in {bank['next_ready_min']} min" if bank.get("next_ready_min") is not None else ""
-        st.caption(f"🔋 Batteries at base: **{bank['charged']} charged**, {bank['charging']} charging, "
-                   f"{bank['queued']} waiting for a charger{nxt} · {bank['swaps']} swaps so far"
-                   + (f" · **{waiting} drone(s) waiting for a battery**" if waiting else ""))
+        st.caption(f"Batteries at base: **{bank['charged']} charged**, {bank['charging']} charging, "
+                   f"{bank['queued']} waiting for a charger{nxt} - {bank['swaps']} swaps so far"
+                   + (f" - **{waiting} drone(s) waiting for a battery**" if waiting else ""))
 
     pending = [p for p in snap["pending"] if p["sid"] not in runner.decided]
     alerted = st.session_state.setdefault("alerted", set())
     for p in pending:
         if p["sid"] not in alerted:
             alerted.add(p["sid"])
-            st.toast(f"Sighting {p['sid']} needs your decision (score {p['rank']:.2f})", icon="🚨")
+            st.toast(f"Sighting {p['sid']} needs your decision (score {p['rank']:.2f})")
 
     left, right = st.columns([1, 1], gap="medium")      # map and review side by side, same width
     with left:
@@ -440,9 +440,9 @@ def mission_tab(runner: MissionRunner, snap: dict) -> None:
         meanwhile = ("the drones keep flying meanwhile" if runner.live
                      else "the mission clock waits, so the drones pause")
         if phase == "agents":
-            st.caption(f"🧠 The AI agents are deciding; {meanwhile}.")
+            st.caption(f"The AI agents are deciding; {meanwhile}.")
         elif phase == "vision":
-            st.caption(f"🔎 The vision model is checking new sightings; {meanwhile}.")
+            st.caption(f"The vision model is checking new sightings; {meanwhile}.")
         drone_positions(snap["drones"])
     with right:
         st.subheader(f"Approval needed ({len(pending)})" if pending else "Approval needed")
@@ -483,7 +483,7 @@ def mission_tab(runner: MissionRunner, snap: dict) -> None:
     with tabs[2]:
         for e in reversed(snap["transcript"]):
             ev = {k: v for k, v in e["event"].items() if k != "t_minutes"}
-            st.markdown(f"`{e['t'] / 60:5.1f} min` **event** {ev}  \n→ {e['reply'][:300]}")
+            st.markdown(f"`{e['t'] / 60:5.1f} min` **event** {ev}  \n-> {e['reply'][:300]}")
     with tabs[3]:
         st.write(f"{snap['gate_checked']} commands checked, {len(snap['gate_rejected'])} rejected")
         if snap["gate_rejected"]:
@@ -511,7 +511,7 @@ def live() -> None:
                    f"then wait at the base. {snap['unchecked']} photo(s) saved for checking. Trying again every "
                    f"{ai_link.RETRY_S:.0f} s; without the AI the mission ends in {left:.1f} min.")
     # only the open tab is drawn, so the keys A / D / L cannot decide about a card you do not see
-    mission, calls = st.tabs(["🗺️ Mission", "🤖 AI calls"], key="main_tab", on_change="rerun")
+    mission, calls = st.tabs(["Mission", "AI calls"], key="main_tab", on_change="rerun")
     if calls.open:
         with calls:
             ai_calls_tab(runner)

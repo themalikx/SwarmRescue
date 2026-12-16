@@ -11,9 +11,9 @@ from PIL import Image
 
 from ..mission.ai_calls import KEEP
 
-TYPES = {"🤖 AI": "ai", "🔧 Tools": "tool", "👁 Photos": "photo"}
+TYPES = {"AI": "ai", "Tools": "tool", "Photos": "photo"}
 ICON = {v: k.split()[0] for k, v in TYPES.items()}
-STATUS = {"running": "⏳ running", "ok": "✅ ok", "failed": "❌ failed"}
+STATUS = {"running": "running", "ok": "ok", "failed": "failed"}
 NAMES = {"commander": "Commander", "dispatcher": "Dispatcher", "vision_analyst": "Vision Analyst",
          "comms": "Comms", "program": "Program"}
 
@@ -55,8 +55,8 @@ def ai_calls_tab(runner) -> None:
              and (not bad or x["status"] == "failed")]
     running = sum(x["status"] == "running" for x in calls)
     st.caption(f"**{log.total}** calls so far, **{running}** running now"
-               + (f" · only the newest {KEEP} are listed here" if log.total > KEEP else "")
-               + " · Click a row to read the call. All calls are saved in the mission's folder in `runs/`.")
+               + (f" - only the newest {KEEP} are listed here" if log.total > KEEP else "")
+               + " - Click a row to read the call. All calls are saved in the mission's folder in `runs/`.")
 
     left, right = st.columns([5, 4], gap="medium")
     with left:
@@ -65,7 +65,7 @@ def ai_calls_tab(runner) -> None:
         else:
             ids = [x["id"] for x in shown]
             opened = st.session_state.open_call
-            table = pd.DataFrame([{"": "👉" if x["id"] == opened else "", "#": x["id"], "min": x["t_min"],
+            table = pd.DataFrame([{"": ">" if x["id"] == opened else "", "#": x["id"], "min": x["t_min"],
                                    "type": ICON[x["kind"]], "made by": NAMES.get(x["who"], x["who"]),
                                    "call": _what(x), "seconds": x["seconds"], "result": STATUS[x["status"]]}
                                   for x in shown])
@@ -88,8 +88,8 @@ def ai_calls_tab(runner) -> None:
         if one is None:
             st.info("Click a row to see what was sent and what came back.")
             return
-        st.markdown(f"**#{one['id']} · {ICON[one['kind']]} {NAMES.get(one['who'], one['who'])} → {_what(one)}**  \n"
-                    f"{STATUS[one['status']]} · {one['seconds']:.1f} s · at {one['t_min']:.1f} min")
+        st.markdown(f"**#{one['id']} - {ICON[one['kind']]} {NAMES.get(one['who'], one['who'])} -> {_what(one)}**  \n"
+                    f"{STATUS[one['status']]} - {one['seconds']:.1f} s - at {one['t_min']:.1f} min")
         with st.container(height=500, border=True):
             rec = runner.mission.state.sightings.get(one["sighting_id"]) if one["sighting_id"] is not None else None
             if rec is not None:

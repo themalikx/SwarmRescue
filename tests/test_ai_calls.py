@@ -77,19 +77,19 @@ def test_the_tab_in_the_dashboard():
     time.sleep(1)
     at.run()
     labels = {b.label for b in at.button}
-    at.session_state["main_tab"] = "🤖 AI calls"
+    at.session_state["main_tab"] = "AI calls"
     at.session_state["calls_of"], at.session_state["open_call"] = id(r), r.mission.state.calls.view()[0]["id"]
     first = at.session_state["open_call"]
     at.run()
     assert not at.exception
     assert any("calls so far" in c.value for c in at.caption)
-    assert any(m.value.startswith(f"**#{first} ·") for m in at.markdown) and at.code
+    assert any(m.value.startswith(f"**#{first} -") for m in at.markdown) and at.code
     if "Approve" in labels:                       # the decision buttons (and their keys) are not there now
         assert "Approve" not in {b.label for b in at.button}
     r.mission.state.calls._calls.clear()           # the opened call has dropped off the list: still readable
     r.mission.state.calls.start("ai", "comms", "model", "x", 0)
     at.run()
-    assert any(m.value.startswith(f"**#{first} ·") for m in at.markdown)
+    assert any(m.value.startswith(f"**#{first} -") for m in at.markdown)
     at.toggle(key="call_errors").set_value(True).run()
     assert not at.exception and any("No calls match" in i.value for i in at.info)
     r.stop()
