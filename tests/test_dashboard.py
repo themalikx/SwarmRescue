@@ -80,9 +80,13 @@ def test_dashboard_renders_and_runs():
     while time.time() < deadline and not runner.mission.done:
         time.sleep(0.1)
     assert runner.mission.end_reason == "ended by the human (dashboard)"
-    time.sleep(0.5)
-    at.run()
-    assert not at.exception
+    deadline = time.time() + 15      # the banner needs the mission thread to finish; slow when many tests run
+    while True:
+        at.run()
+        assert not at.exception
+        if any("Mission ended: ended by the human" in m.value for m in at.markdown) or time.time() > deadline:
+            break
+        time.sleep(0.5)
     assert any("Mission ended: ended by the human" in m.value for m in at.markdown)
     # a page refresh is a new session: it must reconnect to the same mission, not lose it
     fresh = AppTest.from_file(str(Path(__file__).resolve().parent.parent / "dashboard.py"), default_timeout=60).run()
