@@ -1,7 +1,5 @@
 # SwarmRescue
 
-![SwarmRescue: AI agents plan the search, drones find people with YOLO11n, Gemma 4 checks each photo and a human approves](docs/img/swarmrescue_3d.jpg)
-
 AI agents plan a search and direct a small swarm of simulated drones over a forest.
 Each drone detects people on board, a vision-language model checks the image crops on
 the ground, and a human approves before any message goes to the lost person or the
