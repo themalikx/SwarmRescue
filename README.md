@@ -11,10 +11,6 @@ photos. There is no offline or demo mode: the program needs both.
 
 ![One mission in eight steps: who does what](docs/img/mission_steps.png)
 
-The same mission in full detail, in 15 steps:
-
-![System map: the 15 steps of a mission and who does each one](docs/img/system_map.png)
-
 What you can do in the program, and what happens when something goes wrong, is shown in the
 [scenario map](docs/img/scenarios_map.png).
 
