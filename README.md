@@ -14,6 +14,27 @@ photos. There is no offline or demo mode: the program needs both.
 What you can do in the program, and what happens when something goes wrong, is shown in the
 [scenario map](docs/img/scenarios_map.png).
 
+## The agents
+
+Four agents work together with the **supervisor pattern**: the Commander is the supervisor, and the
+other three are given to it as tools (`Agent.as_tool`), so it decides whom to call and when. The
+Commander is only called when something happens (mission start, new sightings, an idle or
+low-battery drone, a human decision, a finished pass over the area).
+
+| Agent | Job | Tools |
+|---|---|---|
+| **Commander** (supervisor) | Reads each event, calls the right worker, asks the human to approve strong sightings. Never sends rescuers itself. | `get_mission_status`, `request_human_approval`, and the three workers |
+| **Dispatcher** | Plans the search (probability map, one sector per drone), assigns and re-plans drones, plans a second pass. | `plan_search`, `assign_sector`, `reassign_drone`, `plan_second_pass`, `get_drone_status` |
+| **Vision Analyst** | Verifies each new sighting with the vision model, merges repeats and ranks them. Never hides a sighting. | `list_new_sightings`, `verify_with_vlm`, `rank_sightings` |
+| **Comms** | After human approval, writes the loudspeaker message and a note for the ground team. | `broadcast_message`, `notify_ground_team` |
+
+The safety rules are plain code, not prompts, so a language model cannot argue around them: every
+flight command passes a safety gate (geofence, altitude 10-120 m, 20% battery reserve, 30 m between
+drones, five allowed actions), only a human can approve a sighting, and the message tools refuse to
+work for a sighting that is not approved. Invented details about the person or the place are removed
+from messages. The Vision Analyst checks each new sighting itself; plain code only checks any that
+it skipped, so none is left unchecked.
+
 ## What you need
 
 1. Python 3.12 recommended (works on 3.10+)
@@ -39,8 +60,12 @@ python scripts/smoke_test_lehmus.py      # checks the key, the agents' model and
 streamlit run dashboard.py               # the control room
 ```
 
-The unit tests (`python -m pytest`) need no network. They use small stand-ins for the models, which
-live in `tests/standins/` and are not part of the program.
+The code talks to Lehmus in the chat-completions style (`LLM_API_STYLE=chat` in `.env`), not the
+`/v1/responses` style, because the responses API of Lehmus has no `previous_response_id`, which the
+agents need for tool calls. The responses style can be switched on in `.env`.
+
+The unit tests (`python -m pytest`, 96 tests) make no calls to Lehmus. They use small stand-ins for the
+models, which live in `tests/standins/` and are not part of the program.
 
 ## Run a mission without a human
 
@@ -51,7 +76,7 @@ python main.py --seed 12 --drones 3 --description "red jacket"
 
 Humans approve sightings only in the dashboard. `main.py` is for evaluation: a stand-in that knows
 the right answer approves instead. Each run writes `runs/<time>/` with the SQLite mission log, the
-final map and the Commander transcript.
+final map, the Commander transcript and every AI call (`ai_calls.jsonl`).
 
 ## Dashboard features
 
@@ -139,8 +164,23 @@ python eval/run_eval.py --only b --seeds 5    # B: can be stopped and continued
   On the 101 test photos the drone finds 90% of people, compressed video 5% to 26%. False alarms are
   1.00 per photo here and 1.52 in the table above because the table counts more strictly: a second
   box on the same person, or a box that only slightly overlaps a person, is a false alarm there.
+  ![Experiment A](eval/results/experiment_a.png)
 * **B. Agents vs fixed plan:** the same scenarios flown with agent re-planning and with a fixed
-  grid plan that uses the same vision check and approval rule.
+  grid plan that uses the same vision check and approval rule. Results on 5 seeds:
+
+  | | agents | fixed plan |
+  |---|---|---|
+  | person found and approved | 5 of 5 | 5 of 5 |
+  | median time to find | 8.5 min | 23.0 min |
+  | mean time to find | 16.1 min | 18.5 min |
+  | mean area covered | 0.31 | 0.57 |
+  | false approvals | 0 | 0 |
+  | mean agent-model calls per mission | 85 | 0 |
+
+  The agents were faster in 3 of the 5 seeds. With so few seeds, and large differences between
+  seeds, this is an indication and not proof; the agents also cost many model calls.
+
+  ![Experiment B](eval/results/experiment_b.png)
 
 Results are written to `eval/results/`. Experiment A was measured on all 101 test photos.
 The 12 sample photos are an easy demo set, so do not use them for measurements.
@@ -161,3 +201,8 @@ eval/              experiments A and B
 scripts/           Lehmus check, detector training and evaluation
 tests/             pytest suite, with stand-ins for the models
 ```
+
+## Authors
+
+Muhammad Abdur Rehman and Malik Muhammad Qasim. Final project for AI Engineering (IC00BD87-3002),
+University of Oulu. The report and the agents table are part of the course submission.
